@@ -124,17 +124,17 @@ fn tone(color: u32, name: &str) -> String {
     // Yellow is only yellow when light, so its flap stays light and has dark letters.
     let yellow = (70. ..120.).contains(&hue) && strength > 0.6;
     let (lightness, chroma) = match name {
-        "ink" => (0.5, 0.115),
-        "deep" => (0.64, 0.118),
-        "mid" => (0.755, 0.1),
-        "body" => (0.84, 0.072),
-        "lip" => (0.925, 0.036),
-        "pale" => (0.965, 0.014),
-        "band" if yellow => (0.82, 0.135),
-        "edge" if yellow => (0.89, 0.1),
-        "on" if yellow => (0.36, 0.07),
-        "band" => (0.585, 0.128),
-        "edge" => (0.68, 0.115),
+        "ink" => (0.48, 0.085),
+        "deep" => (0.63, 0.088),
+        "mid" => (0.75, 0.075),
+        "body" => (0.85, 0.052),
+        "lip" => (0.93, 0.028),
+        "pale" => (0.97, 0.012),
+        "band" if yellow => (0.82, 0.105),
+        "edge" if yellow => (0.89, 0.08),
+        "on" if yellow => (0.35, 0.055),
+        "band" => (0.56, 0.098),
+        "edge" => (0.66, 0.085),
         // White letters
         _ => (1., 0.),
     };

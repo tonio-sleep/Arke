@@ -793,11 +793,11 @@ impl Explorer {
             .collect()
     }
 
-    /// The default app's icon each of the items `items` of `entries` wears on Arke's own type icon
-    /// (#280), once loaded: only for items drawn with that icon (`images`, the pictures of the
-    /// same items, has none for them), `icon` wide.
-    /// One badge per type and size is asked of the media cache, from Windows' associations alone,
-    /// so network shares get them too.
+    /// The default app's logo each of the items `items` of `entries` shows as its file icon when
+    /// it has no thumbnail (#280), once loaded: only for items without a thumbnail or own picture
+    /// (`images`, the pictures of the same items, has none for them), `icon` wide.
+    /// One logo per type and size is asked of the media cache, from system file associations
+    /// alone, so network shares and every view (Details, List, Columns, Icons) get them too.
     pub(crate) fn badges_for(
         &mut self,
         entries: &[Entry],
@@ -806,10 +806,7 @@ impl Explorer {
         icon: Pixels,
         cx: &mut Context<Self>,
     ) -> Vec<Option<Arc<RenderImage>>> {
-        let Some(side) = super::cells::app_badge_side(icon) else {
-            return Vec::new();
-        };
-        let px = crate::media::icon_source_px(f32::from(side), self.measured.ui_scale);
+        let px = crate::media::icon_source_px(f32::from(icon), self.measured.ui_scale);
         let keys: Vec<Option<MediaKey>> = items
             .enumerate()
             .map(|(k, ix)| {

@@ -785,16 +785,19 @@ impl Explorer {
         range: &Range<usize>,
         cx: &mut Context<Self>,
     ) -> Marks {
+        let images = self.level_images(entries, dir, range.clone(), cx);
+        let apps = self.badges_for(entries, range.clone(), &images, theme::icon(), cx);
         Marks {
             shares: super::view::cells::lists_shares(Some(dir)),
-            images: self.level_images(entries, dir, range.clone(), cx),
+            images,
+            apps,
             targets: self.link_targets(Some(dir), entries, range.clone(), cx),
             known: self.known_folders(Some(dir), entries, range.clone(), cx),
             // Items cut from the level stay faded here after going into a folder beside them, as
             // in the list.
             cut: self.level_cut_flags(entries, dir, range.clone(), cx),
             tags: self.tag_marks(dir, entries[range.clone()].iter(), cx),
-            // The icons are too small for an app's badge, and the cloud states aren't read here.
+            // The cloud states aren't read here.
             ..Marks::default()
         }
     }

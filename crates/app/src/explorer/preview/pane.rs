@@ -1061,11 +1061,9 @@ impl PreviewPane {
                 .flex_none()
                 .object_fit(ObjectFit::Contain)
                 .into_any_element(),
-            (None, Some(badge)) => super::super::view::cells::with_app_badge(
-                preview_icon(preview, nothing_icon_size()),
-                Some(Arc::clone(badge)),
-                nothing_icon_size(),
-            ),
+            (None, Some(badge)) => {
+                super::super::view::cells::app_file_icon(Arc::clone(badge), nothing_icon_size())
+            }
             (None, None) => return None,
         };
         Some(

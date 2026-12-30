@@ -538,11 +538,14 @@ impl Explorer {
             crate::media::MediaKey::unread(&dir, &entry, false)
         };
         let key = key.map(|k| k.with_icon_px(px));
-        let badge_px = super::view::cells::app_badge_side(pane::nothing_icon_size())
-            .map(|side| crate::media::icon_source_px(f32::from(side), self.measured.ui_scale));
-        let badge = badge_px
-            .filter(|_| key.is_none())
-            .and_then(|px| crate::media::MediaKey::app_badge(&entry, px));
+        let badge_px = crate::media::icon_source_px(
+            f32::from(pane::nothing_icon_size()),
+            self.measured.ui_scale,
+        );
+        let badge = key
+            .is_none()
+            .then(|| crate::media::MediaKey::app_badge(&entry, badge_px))
+            .flatten();
         let wanted: Vec<crate::media::MediaKey> = key.iter().chain(&badge).cloned().collect();
         if wanted.is_empty() {
             return PreviewIcon::default();

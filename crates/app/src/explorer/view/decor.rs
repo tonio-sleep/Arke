@@ -42,8 +42,8 @@ use super::super::program_marks::ProgramMark;
 use super::super::tagging::ItemTags;
 use super::super::version_marks::Statuses;
 use super::cells::{
-    entry_icon, file_icon, folder_with_pictures, kind_icon, known_folder_icon, known_glyph,
-    lists_shares, own_visual, with_app_badge,
+    app_file_icon, entry_icon, file_icon, folder_with_pictures, kind_icon, known_folder_icon,
+    known_glyph, lists_shares, own_visual,
 };
 use super::name_text::NameText;
 use crate::assets::Icon;
@@ -260,8 +260,11 @@ impl Explorer {
             let listed: Vec<Entry> = hits.iter().filter(|e| !is_nested(e)).cloned().collect();
             self.cloud_rows_shown(&listed, 0..listed.len(), cx);
         }
+        let images = self.hit_icons(root, hits, cx);
+        let apps = self.badges_for(hits, 0..hits.len(), &images, theme::icon(), cx);
         Marks {
-            images: self.hit_icons(root, hits, cx),
+            images,
+            apps,
             targets: self.link_targets(Some(root), hits, 0..hits.len(), cx),
             known: self.known_folders(Some(root), hits, 0..hits.len(), cx),
             cut: self.hits_cut(root, hits, cx),
@@ -273,7 +276,6 @@ impl Explorer {
             },
             words: self.searched_words(),
             tags: self.tag_marks(root, hits.iter(), cx),
-            // The icons are too small for an app's badge, as in the other rows.
             ..Marks::default()
         }
     }
@@ -548,8 +550,9 @@ impl Decoration {
     }
 
     /// The item's icon, `icon` wide, or its thumbnail, `image` wide, on a display scaled by
-    /// `scale`: with the shortcut arrow of a symlink or junction, and the icon of the app that
-    /// opens it on one of Arke's own type icons (#280).
+    /// `scale`: when a regular file has no thumbnail and an associated default app (such as VLC),
+    /// that app's logo is drawn as the file's icon (#280), with the shortcut arrow of a symlink or
+    /// junction preserved when applicable.
     pub(crate) fn visual(
         &self,
         entry: &Entry,
@@ -559,7 +562,7 @@ impl Decoration {
     ) -> AnyElement {
         let arrow = self.link || self.shows_target();
         #[cfg(test)]
-        self.drew_icon(icon, arrow);
+        self.drew_icon(arrow);
         // How wide it is drawn, for the arrow in its corner.
         let side = match &self.icon {
             ItemIcon::OwnIcon(_) => image,
@@ -571,15 +574,20 @@ impl Decoration {
             ItemIcon::Known(kind) => known_visual(entry, *kind, icon),
             ItemIcon::Own(own) => own_visual(Arc::clone(own), image, icon, scale),
             ItemIcon::OwnIcon(own) => file_icon(Arc::clone(own), image),
-            ItemIcon::Target(target) => entry_icon(target, icon),
-            ItemIcon::Type => entry_icon(entry, icon),
+            ItemIcon::Target(target) => self.app.as_ref().map_or_else(
+                || entry_icon(target, icon),
+                |logo| app_file_icon(Arc::clone(logo), icon),
+            ),
+            ItemIcon::Type => self.app.as_ref().map_or_else(
+                || entry_icon(entry, icon),
+                |logo| app_file_icon(Arc::clone(logo), icon),
+            ),
         };
-        let visual = if arrow {
+        if arrow {
             with_link_badge(visual, side)
         } else {
             visual
-        };
-        with_app_badge(visual, self.app.clone(), icon)
+        }
     }
 
     /// Whether the item is a shortcut that shows its target's thumbnail (#1660) rather than its own
@@ -589,7 +597,7 @@ impl Decoration {
     }
 
     #[cfg(test)]
-    fn drew_icon(&self, icon: Pixels, arrow: bool) {
+    fn drew_icon(&self, arrow: bool) {
         match &self.icon {
             ItemIcon::Share => self.drew("icon: share"),
             ItemIcon::Pictures(_) => self.drew("icon: pictures"),
@@ -601,7 +609,7 @@ impl Decoration {
         if arrow {
             self.drew("link arrow");
         }
-        if self.app.is_some() && super::cells::app_badge_side(icon).is_some() {
+        if self.app.is_some() && matches!(self.icon, ItemIcon::Type | ItemIcon::Target(_)) {
             self.drew("app badge");
         }
     }

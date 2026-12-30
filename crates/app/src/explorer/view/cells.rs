@@ -113,7 +113,7 @@ pub(in crate::explorer) fn copy_flash(serial: u64, tile: bool) -> impl IntoEleme
         .absolute()
         .left_0()
         .right_0()
-        .when(tile, |d| d.top_0().bottom_0().rounded(theme::r_8()))
+        .when(tile, |d| d.top_0().bottom_0().rounded(theme::r_12()))
         .when(!tile, |d| {
             d.top(inset).bottom(inset).rounded(theme::r_row())
         })
@@ -517,55 +517,14 @@ pub(super) fn video_badge(
     )
 }
 
-/// The default app's badge on Arke's own type icons (#280): its side as a share of the icon's,
-/// the corner the icons' letters keep clear of.
-const APP_BADGE_SHARE: f32 = 0.42;
-/// Icons drawn smaller than this (at 100% interface scale) get no badge: in a list it would hide
-/// the picture, which says there what the file is.
-const APP_BADGE_MIN_ICON: f32 = 32.;
-/// The badge's largest side up to large icons (at 100% interface scale): their icons grew from 64
-/// to 80 (#1301) and the badge stayed as it was. Extra large icons keep their share.
-const APP_BADGE_LARGE_MAX: f32 = 32.;
-
-/// How big the default app's badge is on a type icon drawn `icon` wide (#280); `None` for an
-/// icon too small to carry one. Sizes: [`APP_BADGE_SHARE`], [`APP_BADGE_MIN_ICON`],
-/// [`APP_BADGE_LARGE_MAX`].
-pub(crate) fn app_badge_side(icon: Pixels) -> Option<Pixels> {
-    (icon >= theme::scaled_px(APP_BADGE_MIN_ICON)).then(|| {
-        let side = icon * APP_BADGE_SHARE;
-        if icon <= theme::scaled_px(f32::from(theme::TILE_LARGE.icon)) {
-            side.min(theme::scaled_px(APP_BADGE_LARGE_MAX))
-        } else {
-            side
-        }
-    })
-}
-
-/// `visual`, an item's icon `icon` wide, with the icon of the app that opens it (`badge`, see
-/// [`crate::media::MediaKey::app_badge`]) in its bottom-right corner, as File Explorer's type
-/// icons carry the app's (#280). `visual` as it is without a badge.
-pub(crate) fn with_app_badge(
-    visual: AnyElement,
-    badge: Option<Arc<RenderImage>>,
-    icon: Pixels,
-) -> AnyElement {
-    let (Some(badge), Some(side)) = (badge, app_badge_side(icon)) else {
-        return visual;
-    };
-    div()
-        .relative()
-        .size(icon)
+/// The default app's logo standing in as a file's own icon when the file has no thumbnail
+/// (for example VLC's logo for a video or audio file without a thumbnail).
+pub(crate) fn app_file_icon(logo: Arc<RenderImage>, size: Pixels) -> AnyElement {
+    img(logo)
+        .debug_selector(|| "app-badge".to_owned())
+        .size(size)
         .flex_none()
-        .child(visual)
-        .child(
-            div()
-                .debug_selector(|| "app-badge".to_owned())
-                .absolute()
-                .right_0()
-                .bottom_0()
-                .size(side)
-                .child(img(badge).size(side).object_fit(ObjectFit::Contain)),
-        )
+        .object_fit(ObjectFit::Contain)
         .into_any_element()
 }
 
@@ -616,10 +575,15 @@ pub(super) fn own_visual(
     } else {
         image_size
     };
+    let radius = if size >= theme::scaled_px(48.) {
+        theme::r_8()
+    } else {
+        theme::r_4()
+    };
     img(image)
         .size(size)
         .flex_none()
-        .rounded(theme::r_4())
+        .rounded(radius)
         .object_fit(ObjectFit::Contain)
         .into_any_element()
 }
@@ -777,7 +741,7 @@ pub(crate) fn location_box(width: Pixels) -> gpui::Div {
         .whitespace_nowrap()
         .text_ellipsis_middle()
         .text_size(theme::fs_12())
-        .text_color(theme::text_muted())
+        .text_color(theme::text_subtle())
 }
 
 /// Where a search hit is, as its Location column shows it. `base` is the folder searched when
@@ -803,7 +767,7 @@ pub(crate) fn size_box(width: Pixels) -> gpui::Div {
         .flex()
         .justify_end()
         .text_size(theme::fs_12())
-        .text_color(theme::text_muted())
+        .text_color(theme::text_subtle())
 }
 
 /// The Size column's cell, `width` wide (the folder's own column, or the app-wide one).
@@ -844,7 +808,7 @@ pub(crate) fn date_cell(text: SharedString, width: Pixels) -> gpui::Div {
         // A narrow column cuts the text; it never draws over the next one.
         .truncate()
         .text_size(theme::fs_12())
-        .text_color(theme::text_muted())
+        .text_color(theme::text_subtle())
         .child(text)
 }
 

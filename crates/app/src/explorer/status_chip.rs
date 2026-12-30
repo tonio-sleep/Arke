@@ -170,7 +170,7 @@ impl Explorer {
                 .debug_selector(|| "status-row".to_owned())
                 .a11y_lazy(gpui::Role::Status, move || spoken.unwrap_or_default())
                 .flex_none()
-                .h(theme::s_24())
+                .h(theme::h_row_tight())
                 .flex()
                 .items_center()
                 .gap(theme::s_16())

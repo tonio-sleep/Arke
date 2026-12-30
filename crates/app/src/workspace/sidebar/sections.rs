@@ -175,8 +175,8 @@ pub(super) fn heading_chevron(
     }
 }
 
-/// Section heading: its icon, then its title, a row as tall as the sidebar's rows in every
-/// density. `id` names the icon's debug selector (`{id}-icon`).
+/// Section heading: a quiet, understated label with a small icon so the places and folders under
+/// it take visual priority instead of competing with bold headings.
 pub(in crate::workspace) fn section_label(
     id: &'static str,
     icon: Icon,
@@ -188,22 +188,18 @@ pub(in crate::workspace) fn section_label(
         .h(theme::h_row_side())
         .flex()
         .items_center()
-        .gap(theme::s_8())
+        .gap(theme::s_6())
         .px(theme::s_8())
-        // Section heading (like Files): item size, semibold and full ink, so the groups read as
-        // headings rather than captions; the weight alone sets them apart from the items. The
-        // icon is plain and muted, so it marks the group without competing with the colored
-        // place icons of the rows.
-        .text_size(theme::fs_14())
+        .text_size(theme::fs_12())
         .font_weight(theme::FW_STRONG)
-        .text_color(theme::text())
+        .text_color(theme::text_subtle())
         .child(
             svg()
                 .debug_selector(move || format!("{id}-icon"))
                 .path(icon.path())
                 .flex_none()
-                .size(theme::icon())
-                .text_color(theme::text_muted()),
+                .size(theme::icon_sm())
+                .text_color(theme::text_subtle()),
         )
         .child(text)
 }

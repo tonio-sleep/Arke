@@ -236,9 +236,9 @@ fn show(view: &Entity<Explorer>, cx: &mut VisualTestContext, mode: ViewMode) {
     assert_eq!(view.update(cx, |v, _| v.view_mode), mode);
 }
 
-/// A row of names and small icons.
+/// A row of names and icons (shows default app logos when there is no thumbnail).
 const ROW: Room = Room {
-    app: false,
+    app: true,
     cloud: true,
 };
 /// A tile.

@@ -2090,40 +2090,110 @@ fn a_changed_folder_gets_its_picture(cx: &mut TestAppContext) {
     assert_eq!(picture_reads("C:\\change324").len(), 2, "read again once");
 }
 
-/// #280: Arke's own type icons wear the icon of their default app in a corner, asked once per
-/// type (never for a type Windows' icon stands for, which shows the app already), in the icons
-/// view; on a list's small icons it would hide what the file is.
+/// #280: Files without a thumbnail show their default app's logo as their file icon (for example
+/// VLC for media files without thumbnails), asked once per type in both Details and Icons views,
+/// while files that do have a thumbnail keep showing their thumbnail instead.
 #[gpui::test]
 fn type_icons_wear_their_apps_badge(cx: &mut TestAppContext) {
+    let mut png_bytes = Vec::new();
+    let img = image::RgbaImage::from_pixel(4, 4, image::Rgba([80, 140, 220, 255]));
+    img.write_to(
+        &mut std::io::Cursor::new(&mut png_bytes),
+        image::ImageFormat::Png,
+    )
+    .expect("encode test png");
+
+    #[cfg(windows)]
+    let dir = r"C:\notes280";
+    #[cfg(not(windows))]
+    let dir = "/notes280";
     let fs = FakeFs::new();
     fs.insert_dir(
-        r"C:\notes280",
+        dir,
         vec![
             file("a.txt", 10),
             file("b.txt", 10),
             file("c.zip", 10),
+            file("broken_clip.mkv", 10),
+            file("clip.mkv", 10),
+            file("photo.png", png_bytes.len() as u64),
             file("plan.dwg", 10),
         ],
     );
+    let photo_path = Path::new(dir).join("photo.png");
+    let clip_path = Path::new(dir).join("clip.mkv");
+    fs.set_content(&photo_path, png_bytes);
     let shell = Arc::new(FakeShell::default());
     shell.app_icon_types.lock().push("txt".to_owned());
-    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\notes280");
-    wait_until(cx, &view, "load", loaded(r"C:\notes280"));
-    draw_frames(cx, 3);
-    assert!(shell.app_icons.lock().is_empty(), "no badges in the list");
-    cx.simulate_keystrokes("ctrl-shift-2");
-    let badge = (PathBuf::from("*.txt"), MediaKind::AppBadge);
-    draw_until(cx, "the text files' badge", |cx| {
-        loaded_media(&view, cx).contains(&badge)
+    shell.app_icon_types.lock().push("mkv".to_owned());
+    shell.app_icon_types.lock().push("png".to_owned());
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), dir);
+    wait_until(cx, &view, "load", loaded(dir));
+    let txt_badge = (PathBuf::from("*.txt"), MediaKind::AppBadge);
+    let mkv_badge = (PathBuf::from("*.mkv"), MediaKind::AppBadge);
+    draw_until(cx, "app logos in Details view", |cx| {
+        let loaded = loaded_media(&view, cx);
+        loaded.contains(&txt_badge) && loaded.contains(&mkv_badge)
     });
     draw_frames(cx, 2);
     assert!(
         cx.debug_bounds("app-badge").is_some(),
-        "drawn on the text files' icons"
+        "drawn as the file icon in Details view when there is no thumbnail"
+    );
+    // Switch to Icons view: photo.png and clip.mkv get real thumbnails, while files without
+    // thumbnails (broken_clip.mkv, a.txt) show their default app logo.
+    cx.simulate_keystrokes("ctrl-shift-2");
+    let photo_thumb = (photo_path, MediaKind::Thumbnail);
+    let clip_thumb = (clip_path, MediaKind::Video);
+    draw_until(cx, "thumbnails and app logos in Icons view", |cx| {
+        let loaded = loaded_media(&view, cx);
+        if !(loaded.contains(&photo_thumb) && loaded.contains(&clip_thumb)) {
+            return false;
+        }
+        let _ = crate::explorer::drawn::take();
+        draw_frames(cx, 1);
+        let drawn = crate::explorer::drawn::take();
+        drawn
+            .get("broken_clip.mkv")
+            .is_some_and(|m| m.contains("app badge"))
+            && drawn.get("a.txt").is_some_and(|m| m.contains("app badge"))
+    });
+    let _ = crate::explorer::drawn::take();
+    draw_frames(cx, 2);
+    let drawn = crate::explorer::drawn::take();
+    for thumb_file in ["photo.png", "clip.mkv"] {
+        let marks = drawn
+            .get(thumb_file)
+            .unwrap_or_else(|| panic!("{thumb_file} was drawn"));
+        assert!(
+            marks.contains("icon: own"),
+            "{thumb_file} shows its thumbnail: {marks:?}"
+        );
+        assert!(
+            !marks.contains("app badge"),
+            "thumbnail replaces the default app logo for {thumb_file}: {marks:?}"
+        );
+    }
+    let broken_marks = drawn
+        .get("broken_clip.mkv")
+        .expect("broken_clip.mkv was drawn");
+    assert!(
+        broken_marks.contains("app badge"),
+        "broken_clip.mkv without a thumbnail shows its default app logo: {broken_marks:?}"
+    );
+    let txt_marks = drawn.get("a.txt").expect("a.txt was drawn");
+    assert!(
+        txt_marks.contains("app badge"),
+        "a.txt shows its default app logo: {txt_marks:?}"
     );
     let mut asked = shell.app_icons.lock().clone();
     asked.sort();
-    assert_eq!(asked, ["txt", "zip"], "once per type; not for the drawing");
+    asked.dedup();
+    assert_eq!(
+        asked,
+        ["mkv", "png", "txt", "zip"],
+        "once per type; not for the drawing"
+    );
 }
 
 /// On a disk that seeks, a photo's EXIF preview stands in for its bigger thumbnail and is drawn at

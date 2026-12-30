@@ -385,7 +385,7 @@ pub fn h_row_side() -> Pixels {
 /// The strip between two sidebar sections, a hairline across its middle: a little more room
 /// between the groups as the density opens up.
 pub fn side_rule_h() -> Pixels {
-    by_room(5., 9., 13.)
+    by_room(8., 12., 16.)
 }
 // Controls: buttons, inputs.
 line_box!(h_ctl, 32.);
@@ -400,7 +400,7 @@ line_box!(h_bar, 48.);
 // Context bar.
 line_box!(h_ctx, 44.);
 // Column header row.
-line_box!(h_header, 30.);
+line_box!(h_header, 32.);
 
 // Sidebar width, including the left margin.
 pub(crate) const SIDEBAR_W_BASE: f32 = 248.;
@@ -496,39 +496,33 @@ fn for_room(compact: f32, standard: f32, comfortable: f32) -> f32 {
 }
 
 /// Space between the paper and the window's right and bottom edges, between the two papers of a
-/// split tab and before its shared preview. About what Edge leaves around its page; the same
-/// when maximized or snapped, as in Edge.
+/// split tab and before its shared preview. Gives the floating paper sheet serene breathing room.
 pub fn paper_gap() -> Pixels {
-    by_room(2., 4., 8.)
+    by_room(4., 8., 12.)
 }
 
-/// The paper's corner radius. It shrinks with [`paper_gap`] so the paper's corner keeps close to
-/// the window's own (8 px) corner; a large radius in a thin gap looks loose.
+/// The paper's corner radius. Soft, refined corners matched to [`paper_gap`].
 pub fn r_paper() -> Pixels {
-    by_room(6., 8., 12.)
+    by_room(8., 12., 14.)
 }
 
 // --- The file list's insets (#448) ---
 
 /// Space between the paper's left edge (the sidebar or the split divider) and the list's rows,
-/// their highlight and the column header: about File Explorer's (15 px at standard spacing), so a
-/// marquee started beside the sidebar starts in empty space rather than on a file.
+/// their highlight and the column header: generous margins so the list breathes calmly.
 pub fn list_inset() -> Pixels {
-    by_room(12., 16., 20.)
+    by_room(14., 20., 24.)
 }
 
 /// How far a list row's highlight (selection, hover, cursor ring, drop target) stays inside the
-/// row at its top and bottom, so neighbouring highlighted rows show a gap, as in File Explorer
-/// (2 px there). The whole row is still the pointer target. A compact row (21 px) keeps 1 px: 2 px
-/// would leave a 17 px highlight, shorter than the name's line.
+/// row at its top and bottom, so neighbouring highlighted rows show a clean gap.
 pub fn row_wash_inset() -> Pixels {
-    by_room(1., 2., 2.)
+    by_room(1., 2., 3.)
 }
 
-/// Corner radius of a list row's highlight. A compact row's highlight (19 px) takes a smaller one
-/// so its sides keep some straight edge, as a standard row's do.
+/// Corner radius of a list row's highlight.
 pub fn r_row() -> Pixels {
-    by_room(6., 8., 8.)
+    by_room(6., 8., 10.)
 }
 
 // --- The photo wall (#289) ---
@@ -890,91 +884,89 @@ const fn hex(v: u32) -> Rgba {
     }
 }
 
-/// Light. Contrast on surface/ground: muted 8.4/7.8, subtle 5.0/4.8, signal 5.0/4.7.
+/// Light: serene alabaster paper resting in a soft stone-mist frame, paired with a calm
+/// slate-cobalt accent so the interface feels spacious and restful. Contrast on surface/ground:
+/// muted >= 7.0, subtle >= 4.5, signal >= 5.0.
 pub(crate) const LIGHT: Palette = Palette {
-    ground: hex(0xf3f3f3),
-    surface: hex(0xfbfbfb),
+    ground: hex(0xf0f2f5),
+    surface: hex(0xfcfcfd),
     overlay: hex(0xffffff),
-    ink: hex(0x1b1b1b),
-    // A clean orange (Tailwind orange-700) rather than the old brick #b9491f, which read brown
-    // next to the gray frame.
-    signal: hex(0xc2410c),
-    danger: hex(0xc4314b),
-    danger_surface: hex(0xfde7e9),
-    synced: hex(0x107c10),
-    diff_unique: hex(0x0a5aa4),
-    diff_changed: hex(0x875000),
+    ink: hex(0x181a1f),
+    // Calm Nordic slate-cobalt instead of loud burnt orange.
+    signal: hex(0x295bc0),
+    danger: hex(0xc2384f),
+    danger_surface: hex(0xfcecef),
+    synced: hex(0x1e7e45),
+    diff_unique: hex(0x1d62b8),
+    diff_changed: hex(0x945c0c),
     on_signal: hex(0xffffff),
-    veil: hex(0x141414),
-    frame_tint: 0.,
-    a_muted: 0.78,
-    a_subtle: 0.63,
-    a_disabled: 0.36,
-    a_line: 0.10,
-    a_line_strong: 0.22,
-    a_wash: 0.045,
-    a_wash_strong: 0.08,
-    a_signal_wash: 0.12,
-    a_selected: 0.12,
-    a_fill_disabled: 0.12,
-    kind_l: 0.60,
-    kind_c: 0.15,
-};
-
-/// Dark: a near-black ground with small steps up for paper and floating layers, and text well
-/// below white (like Linear), so the window stays calm and only what matters is bright. The text
-/// roles still meet their targets. Contrast on surface/ground: muted 7.2/7.6, subtle 4.6/4.8,
-/// signal 7.8/8.4.
-pub(crate) const DARK: Palette = Palette {
-    ground: hex(0x101012),
-    surface: hex(0x18191b),
-    // Floating layers sit clearly above the paper.
-    overlay: hex(0x222326),
-    ink: hex(0xcdd0d5),
-    // Tailwind orange-400: saturated orange, not salmon.
-    signal: hex(0xfb923c),
-    danger: hex(0xf07a8c),
-    danger_surface: hex(0x331e20),
-    synced: hex(0x6ccb5f),
-    diff_unique: hex(0x60cdff),
-    diff_changed: hex(0xf2c661),
-    on_signal: hex(0x1a0f0a),
-    veil: hex(0x000000),
+    veil: hex(0x12151c),
     frame_tint: 0.,
     a_muted: 0.77,
-    a_subtle: 0.58,
+    a_subtle: 0.62,
     a_disabled: 0.34,
-    a_line: 0.08,
-    a_line_strong: 0.16,
-    a_wash: 0.045,
-    a_wash_strong: 0.08,
-    // The signal is bright, so its wash stays low (text on it stays above 9.5:1).
+    a_line: 0.075,
+    a_line_strong: 0.17,
+    a_wash: 0.04,
+    a_wash_strong: 0.075,
     a_signal_wash: 0.10,
-    // Twice the wash: at 0.10 a selected row was hard to find on the dark paper (#1308).
-    a_selected: 0.20,
-    a_fill_disabled: 0.10,
-    kind_l: 0.74,
-    kind_c: 0.12,
+    a_selected: 0.11,
+    a_fill_disabled: 0.11,
+    kind_l: 0.58,
+    kind_c: 0.11,
 };
 
-/// Dark, gray: the dark theme of Arke 0.4 and earlier, a softer gray with white text, kept for
-/// those who prefer it. Contrast on surface/ground: muted 7.6/8.1, subtle 4.8/5.0, signal 6.6/7.5.
+/// Dark: a velvet midnight-slate ground with gentle steps up for paper and floating layers,
+/// restful mist-silver text, and a serene periwinkle-sky accent so the window stays deeply calm
+/// over long sessions. Contrast on surface/ground: muted >= 7.0, subtle >= 4.5, signal >= 7.0.
+pub(crate) const DARK: Palette = Palette {
+    ground: hex(0x111317),
+    surface: hex(0x181b21),
+    // Floating layers sit smoothly above the paper.
+    overlay: hex(0x22262f),
+    ink: hex(0xd2d6de),
+    // Serene periwinkle-sky: gentle luminance without neon glare.
+    signal: hex(0x7eb0ff),
+    danger: hex(0xe87b8b),
+    danger_surface: hex(0x2f1d21),
+    synced: hex(0x6ac47e),
+    diff_unique: hex(0x72b6f0),
+    diff_changed: hex(0xe5bf6a),
+    on_signal: hex(0x0c1424),
+    veil: hex(0x000000),
+    frame_tint: 0.,
+    a_muted: 0.76,
+    a_subtle: 0.58,
+    a_disabled: 0.34,
+    a_line: 0.07,
+    a_line_strong: 0.145,
+    a_wash: 0.04,
+    a_wash_strong: 0.075,
+    // Keep the accent wash quiet and silky.
+    a_signal_wash: 0.10,
+    // Clear enough to spot at a glance on dark paper while staying calm (#1308).
+    a_selected: 0.21,
+    a_fill_disabled: 0.10,
+    kind_l: 0.73,
+    kind_c: 0.095,
+};
+
+/// Dark, gray: a softer graphite slate with crisp light ink.
 pub(crate) const GRAY: Palette = Palette {
-    ground: hex(0x1c1c1c),
-    surface: hex(0x272727),
-    // Floating layers sit clearly above the paper (#272727); at #2c2c2c menus melted into it.
-    overlay: hex(0x353535),
-    ink: hex(0xf3f3f3),
-    danger_surface: hex(0x442726),
-    a_muted: 0.70,
-    a_subtle: 0.52,
+    ground: hex(0x1b1d22),
+    surface: hex(0x23262d),
+    overlay: hex(0x30343e),
+    ink: hex(0xedf0f5),
+    danger_surface: hex(0x3c2327),
+    a_muted: 0.72,
+    a_subtle: 0.55,
     a_disabled: 0.32,
-    a_line: 0.09,
-    a_line_strong: 0.20,
-    a_wash: 0.05,
-    a_wash_strong: 0.09,
-    a_signal_wash: 0.15,
-    a_selected: 0.20,
+    a_line: 0.075,
+    a_line_strong: 0.17,
+    a_wash: 0.045,
+    a_wash_strong: 0.08,
+    a_signal_wash: 0.13,
+    a_selected: 0.21,
     a_fill_disabled: 0.11,
     ..DARK
 };
@@ -985,14 +977,14 @@ pub(crate) const GRAY: Palette = Palette {
 pub(crate) const PURE: Palette = Palette {
     ground: hex(0x000000),
     surface: hex(0x000000),
-    overlay: hex(0x1a1b1e),
-    a_line: 0.13,
-    a_line_strong: 0.21,
-    a_wash: 0.07,
-    a_wash_strong: 0.11,
-    a_signal_wash: 0.14,
+    overlay: hex(0x181b22),
+    a_line: 0.11,
+    a_line_strong: 0.19,
+    a_wash: 0.06,
+    a_wash_strong: 0.10,
+    a_signal_wash: 0.13,
     a_selected: 0.25,
-    a_fill_disabled: 0.14,
+    a_fill_disabled: 0.13,
     ..DARK
 };
 
@@ -1031,21 +1023,21 @@ struct DarkShade {
 }
 
 const BLACK_SHADE: DarkShade = DarkShade {
-    mica_paper: 0x001e_1f22,
-    // Half, so the near-black ground still reads through the material.
+    mica_paper: 0x001c_2028,
+    // Half, so the velvet slate ground still reads through the material.
     frame_over_mica: 0.5,
-    selection: 0.11,
+    selection: 0.10,
 };
 const GRAY_SHADE: DarkShade = DarkShade {
-    mica_paper: 0x003a_3a3a,
-    frame_over_mica: 0.35,
-    selection: 0.13,
+    mica_paper: 0x0030_353f,
+    frame_over_mica: 0.40,
+    selection: 0.12,
 };
 const PURE_SHADE: DarkShade = DarkShade {
     // Never over a material ([`mica`]).
     mica_paper: 0x0000_0000,
     frame_over_mica: 1.,
-    selection: 0.15,
+    selection: 0.14,
 };
 
 static IS_DARK: AtomicBool = AtomicBool::new(false);
@@ -1147,8 +1139,8 @@ pub fn set_accent(color: Option<u32>) -> bool {
     changed
 }
 
-/// Default accent (Arke orange) as it appears in the light theme, for the settings swatches and hex input.
-pub const ARKE_ACCENT: u32 = 0x00c2_410c;
+/// Default accent (calm slate-cobalt) as it appears in the light theme, for the settings swatches and hex input.
+pub const ARKE_ACCENT: u32 = 0x0029_5bc0;
 
 /// Signal color actually used for `color` in the current theme. Swatches use it so they match the result.
 pub fn accent_preview(color: u32) -> Rgba {
@@ -2190,16 +2182,15 @@ fn inner_hairline(color: Rgba) -> BoxShadow {
     }
 }
 
-/// Dark theme: the 1 px near-black outline around raised surfaces. Gray-on-gray layers need a
-/// crisp dark edge to separate (WinUI does the same); the light theme doesn't. 45%, not 60%: the
-/// darker line read as a pen stroke along the sidebar (#1147).
+/// Dark theme: a subtle near-black outline around raised surfaces so gray-on-gray layers separate
+/// cleanly without looking boxed-in.
 fn dark_outline() -> BoxShadow {
-    hairline(alpha(hex(0x000000), 0.45))
+    hairline(alpha(hex(0x000000), 0.30))
 }
 
 /// Dark theme: the light inner edge of floating surfaces (ink at this opacity), so menus and
 /// popovers read as lit from above instead of blending into the paper.
-const FLOAT_EDGE: f32 = 0.14;
+const FLOAT_EDGE: f32 = 0.12;
 
 fn drop_shadow(color: Rgba, y: f32, blur: f32) -> BoxShadow {
     BoxShadow {
@@ -2232,16 +2223,12 @@ pub fn elev_1() -> Vec<BoxShadow> {
 /// drop shadows are painted as full rectangles under the element, and Mica paper is
 /// translucent, so a dark outline there would darken the whole sheet.
 ///
-/// The drop is faint and wide (dark 18%, light 6%, 4 px down, sigma 32): the sheet lies on the
-/// frame rather than floating over it, as File Explorer's navigation pane meets its content.
-/// The old one (35% and 10%, 8 px down, sigma 24) laid a dark strip along the sidebar's side
-/// of the sheet (#1147): under the translucent paper only part of the shadow shows, so it
-/// was darker just outside the sheet's edge than under it.
+/// The drop is faint and wide so the sheet glides serenely over the frame.
 pub fn elev_2() -> Vec<BoxShadow> {
     let drop = drop_shadow(
-        alpha(p().veil, if is_dark() { 0.18 } else { 0.06 }),
+        alpha(p().veil, if is_dark() { 0.14 } else { 0.045 }),
         4.,
-        32.,
+        28.,
     );
     if is_dark() && !mica() {
         vec![dark_outline(), drop, inner_hairline(line())]
@@ -2391,10 +2378,10 @@ pub fn elev_thumb() -> Vec<BoxShadow> {
 
 // --- File icons ---
 
-/// Two-tone folder colors (same in both themes).
+/// Two-tone folder colors (same in both themes): refined warm sand-honey instead of loud amber.
 pub fn folder_colors() -> (Rgba, Rgba) {
     static C: OnceLock<(Rgba, Rgba)> = OnceLock::new();
-    *C.get_or_init(|| (oklch(0.74, 0.14, 75.), oklch(0.85, 0.14, 87.)))
+    *C.get_or_init(|| (oklch(0.73, 0.095, 76.), oklch(0.84, 0.095, 84.)))
 }
 
 /// Large folder art (grid, preview), same in both themes: the back panel a little deeper than the
@@ -2404,9 +2391,9 @@ pub fn folder_depth_colors() -> (Rgba, Rgba, Rgba) {
     static C: OnceLock<(Rgba, Rgba, Rgba)> = OnceLock::new();
     *C.get_or_init(|| {
         (
-            oklch(0.72, 0.14, 72.),
+            oklch(0.70, 0.095, 73.),
             page_colors().0,
-            oklch(0.92, 0.09, 92.),
+            oklch(0.91, 0.06, 88.),
         )
     })
 }
@@ -2425,11 +2412,12 @@ pub struct PlaceColors {
 
 /// Lightness of the front and the back piece of a place's picture in the light and the dark theme:
 /// the front reads as a graphic (3:1) on the theme's surfaces, the back stands off it.
-const PLACE_L: [(f32, f32); 2] = [(0.53, 0.76), (0.64, 0.84)];
+const PLACE_L: [(f32, f32); 2] = [(0.52, 0.77), (0.65, 0.83)];
 
 /// Colors of a place's picture (known folders, OneDrive, drives, servers) in the sidebar and on
 /// Home, or `None` for icons drawn in the text color. Same rule as the file types: this theme's
-/// fixed lightness with one hue per place, so no place shouts; devices are a muted steel.
+/// fixed lightness with calm, muted chroma so places distinguish themselves gently without rainbow
+/// clutter.
 pub fn place_colors(icon: Icon) -> Option<PlaceColors> {
     place_colors_in(icon, is_dark())
 }
@@ -2445,8 +2433,8 @@ fn place_colors_in(icon: Icon, dark: bool) -> Option<PlaceColors> {
 }
 
 /// Lightness of a known folder's glyph on the folder's front ([`folder_glyph_color`]): darker
-/// than the file types' so it reads as a graphic (3:1) on the light amber.
-const FOLDER_GLYPH_L: f32 = 0.5;
+/// than the file types' so it reads as a graphic (3:1) on the warm folder front.
+const FOLDER_GLYPH_L: f32 = 0.48;
 
 /// Color of the glyph a known folder (Desktop, Downloads...) wears on the folder's front in the
 /// file list (#915), by its place icon ([`Icon::KfDesktop`]...): the place's hue from
@@ -2468,7 +2456,7 @@ struct PlaceHue {
 }
 
 const fn place_hue(icon: Icon) -> Option<PlaceHue> {
-    /// A place with a color of its own.
+    /// A place with a calm, muted studio hue of its own.
     const fn own(hue: f32, deep: f32, light: f32) -> PlaceHue {
         PlaceHue {
             hue,
@@ -2480,34 +2468,34 @@ const fn place_hue(icon: Icon) -> Option<PlaceHue> {
     /// A server, by what it speaks: the badge a little stronger than the picture.
     const fn server(hue: f32) -> PlaceHue {
         PlaceHue {
-            badge: (hue, 0.13),
-            ..own(hue, 0.10, 0.09)
+            badge: (hue, 0.10),
+            ..own(hue, 0.08, 0.065)
         }
     }
-    /// The machine's own devices.
-    const DEVICE: PlaceHue = own(250., 0.055, 0.045);
+    /// The machine's own devices: cool muted steel.
+    const DEVICE: PlaceHue = own(250., 0.045, 0.038);
     Some(match icon {
-        Icon::KfHome => own(50., 0.14, 0.11),
-        Icon::KfUser => own(295., 0.14, 0.11),
-        Icon::KfDesktop => own(225., 0.14, 0.11),
-        Icon::KfDownload => own(148., 0.14, 0.11),
-        Icon::KfDocuments => own(260., 0.14, 0.11),
-        Icon::KfPictures => own(322., 0.14, 0.11),
-        Icon::KfMusic => own(185., 0.10, 0.10),
-        Icon::KfVideos => own(15., 0.14, 0.11),
-        Icon::Cloud => own(240., 0.14, 0.11),
+        Icon::KfHome => own(52., 0.095, 0.072),
+        Icon::KfUser => own(292., 0.095, 0.072),
+        Icon::KfDesktop => own(228., 0.095, 0.072),
+        Icon::KfDownload => own(152., 0.095, 0.072),
+        Icon::KfDocuments => own(258., 0.095, 0.072),
+        Icon::KfPictures => own(326., 0.095, 0.072),
+        Icon::KfMusic => own(188., 0.082, 0.065),
+        Icon::KfVideos => own(18., 0.095, 0.072),
+        Icon::Cloud => own(240., 0.095, 0.072),
         Icon::Drive | Icon::DriveStick | Icon::Phone | Icon::Terminal => DEVICE,
         Icon::DriveUsb => PlaceHue {
-            badge: (50., 0.15),
+            badge: (52., 0.105),
             ..DEVICE
         },
-        Icon::Disc => own(300., 0.12, 0.09),
+        Icon::Disc => own(296., 0.085, 0.065),
         // No disc in it: only the outline of one, nearly gray.
-        Icon::DiscEmpty => own(300., 0.05, 0.05),
-        Icon::NetDrive => server(195.),
-        Icon::NetSftp => server(300.),
+        Icon::DiscEmpty => own(296., 0.04, 0.04),
+        Icon::NetDrive => server(198.),
+        Icon::NetSftp => server(296.),
         Icon::NetWebdav => server(255.),
-        Icon::NetFtp => server(45.),
+        Icon::NetFtp => server(48.),
         _ => return None,
     })
 }

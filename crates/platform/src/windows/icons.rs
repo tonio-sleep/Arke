@@ -190,41 +190,58 @@ pub fn resource_icon(path: &Path, index: i32, px: u32) -> Option<Thumbnail> {
 const APP_LOGO_MAX: u64 = 1024 * 1024;
 
 /// The icon of the app that opens files of type `ext` (lowercase, no dot) by default, about `px`
-/// pixels wide, for the badge on Arke's own type icons (#280). Windows' associations name it
-/// (`ASSOCSTR_APPICONREFERENCE`, as Default apps shows the app): a program's icon is read from
-/// its file as data, as [`resource_icon`] does, and a packaged app's from the logo its package
-/// names (`@{…}`). Nothing of the app runs and no file of the type is read. `None` when no app is
-/// associated or its icon can't be read. Background thread.
+/// pixels wide, used as the file's logo when it has no thumbnail (#280). Windows' associations
+/// name it (`ASSOCSTR_APPICONREFERENCE`, as Default apps shows the app), with a fallback to the
+/// registered executable (`ASSOCSTR_EXECUTABLE`, icon 0) for classic Win32 apps such as media
+/// players that register a command without an explicit `AppIconReference`. Nothing of the app runs
+/// and no file of the type is read. `None` when no app is associated, File Explorer handles the
+/// type, or its icon can't be read. Background thread.
 pub fn default_app_icon(ext: &str, px: u32) -> Option<Thumbnail> {
-    use windows::Win32::UI::Shell::ASSOCSTR_APPICONREFERENCE;
+    use windows::Win32::UI::Shell::{ASSOCSTR_APPICONREFERENCE, ASSOCSTR_EXECUTABLE};
     let _com = Com::init().ok()?;
-    let reference = association_string(ext, ASSOCSTR_APPICONREFERENCE)?;
-    if reference.starts_with('@') {
-        let logo = crate::windows::text::resolve_indirect(&reference);
-        if logo.is_empty() {
-            return None;
+    if let Some(reference) = association_string(ext, ASSOCSTR_APPICONREFERENCE) {
+        if reference.starts_with('@') {
+            let logo = crate::windows::text::resolve_indirect(&reference);
+            if !logo.is_empty() {
+                let logo = Path::new(&logo);
+                if std::fs::metadata(logo)
+                    .ok()
+                    .is_some_and(|meta| meta.len() <= APP_LOGO_MAX)
+                    && let Ok(bytes) = std::fs::read(logo)
+                    && let Ok(icon) = decode_thumbnail(&bytes, px.max(16))
+                {
+                    return Some(icon);
+                }
+            }
+        } else {
+            let (file, index) = split_icon_reference(&reference);
+            let file = crate::windows::shell_new::expand(file);
+            if is_generic_shell_app(Path::new(&file)) {
+                return None;
+            }
+            if let Some(icon) = resource_icon(Path::new(&file), index, px) {
+                return Some(icon);
+            }
         }
-        let logo = Path::new(&logo);
-        if std::fs::metadata(logo).ok()?.len() > APP_LOGO_MAX {
-            return None;
-        }
-        let bytes = std::fs::read(logo).ok()?;
-        return decode_thumbnail(&bytes, px.max(16)).ok();
     }
-    let (file, index) = split_icon_reference(&reference);
-    let file = crate::windows::shell_new::expand(file);
-    if is_file_explorer(Path::new(&file)) {
+    let exe = association_string(ext, ASSOCSTR_EXECUTABLE)?;
+    let exe = crate::windows::shell_new::expand(exe.trim().trim_matches('"'));
+    let exe_path = Path::new(&exe);
+    if is_generic_shell_app(exe_path) {
         return None;
     }
-    resource_icon(Path::new(&file), index, px)
+    resource_icon(exe_path, 0, px)
 }
 
-/// The app is File Explorer itself (its compressed folders open .zip, and on recent Windows .7z
-/// and .rar too): its folder on an archive's icon says nothing and only crowds it, so such types
-/// get no badge.
-fn is_file_explorer(app: &Path) -> bool {
-    app.file_name()
-        .is_some_and(|name| name.eq_ignore_ascii_case("explorer.exe"))
+/// Generic Windows shell executables whose icon would not identify a real user app: File Explorer
+/// (its compressed folders open `.zip`, `.7z`, `.rar`), `OpenWith.exe` ("Choose an app"), and
+/// generic command launchers.
+fn is_generic_shell_app(app: &Path) -> bool {
+    app.file_name().is_some_and(|name| {
+        name.eq_ignore_ascii_case("explorer.exe")
+            || name.eq_ignore_ascii_case("openwith.exe")
+            || name.eq_ignore_ascii_case("rundll32.exe")
+    })
 }
 
 /// `"C:\app\app.exe",-101` as its file (unquoted) and index; a reference without an index is
@@ -1044,18 +1061,29 @@ mod tests {
         );
     }
 
-    /// Archives File Explorer opens as compressed folders get no badge: its folder on them says
-    /// nothing. Other apps keep theirs.
+    /// Archives File Explorer opens as compressed folders, and generic Windows launchers, get no
+    /// app logo. Other apps keep theirs.
     #[test]
     fn file_explorer_as_the_app_gives_no_badge() {
-        use super::is_file_explorer;
+        use super::is_generic_shell_app;
         use std::path::Path;
-        assert!(is_file_explorer(Path::new(r"C:\Windows\explorer.exe")));
-        assert!(is_file_explorer(Path::new(r"C:\WINDOWS\Explorer.EXE")));
-        assert!(!is_file_explorer(Path::new(
+        assert!(is_generic_shell_app(Path::new(r"C:\Windows\explorer.exe")));
+        assert!(is_generic_shell_app(Path::new(r"C:\WINDOWS\Explorer.EXE")));
+        assert!(is_generic_shell_app(Path::new(
+            r"C:\Windows\System32\OpenWith.exe"
+        )));
+        assert!(is_generic_shell_app(Path::new(
+            r"C:\Windows\System32\rundll32.exe"
+        )));
+        assert!(!is_generic_shell_app(Path::new(
             r"C:\Program Files\7-Zip\7zFM.exe"
         )));
-        assert!(!is_file_explorer(Path::new(r"C:\Tools\explorer.exe.bak")));
+        assert!(!is_generic_shell_app(Path::new(
+            r"C:\Program Files\VideoLAN\VLC\vlc.exe"
+        )));
+        assert!(!is_generic_shell_app(Path::new(
+            r"C:\Tools\explorer.exe.bak"
+        )));
     }
 
     /// A type nothing is registered for has no badge: not the icon of Windows' "Choose an app"
@@ -1072,7 +1100,7 @@ mod tests {
             super::association_string("zip", windows::Win32::UI::Shell::ASSOCSTR_APPICONREFERENCE);
         let explorer = opener.as_deref().is_some_and(|r| {
             let (file, _) = super::split_icon_reference(r);
-            super::is_file_explorer(std::path::Path::new(&crate::windows::shell_new::expand(
+            super::is_generic_shell_app(std::path::Path::new(&crate::windows::shell_new::expand(
                 file,
             )))
         });

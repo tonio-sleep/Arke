@@ -303,14 +303,14 @@ fn quick_w() -> gpui::Pixels {
     crate::theme::width_for_text(132.)
 }
 fn quick_h() -> gpui::Pixels {
-    crate::theme::height_for_text(88., 1., 14.)
+    crate::theme::height_for_text(94., 1., 14.)
 }
 /// Drive and network card size.
 fn place_w() -> gpui::Pixels {
-    crate::theme::width_for_text(260.)
+    crate::theme::width_for_text(268.)
 }
 fn place_h() -> gpui::Pixels {
-    crate::theme::height_for_text(72., 2., 13.)
+    crate::theme::height_for_text(78., 2., 13.)
 }
 /// Large icons on the cards.
 pub(crate) fn card_icon() -> gpui::Pixels {
@@ -318,11 +318,11 @@ pub(crate) fn card_icon() -> gpui::Pixels {
 }
 /// Drive usage bar thickness.
 fn usage_h() -> gpui::Pixels {
-    crate::theme::scaled_px(6.)
+    crate::theme::scaled_px(5.)
 }
 /// Recent file row height (name over folder).
 fn recent_row_h() -> gpui::Pixels {
-    crate::theme::height_for_text(48., 2., 13.)
+    crate::theme::height_for_text(50., 2., 13.)
 }
 /// A favorite as the sidebar shows it: folder, its name (a name of its own first) and icon.
 pub(crate) type Favorite = (PathBuf, String, Icon);
@@ -358,7 +358,7 @@ fn usage_bar(used: f32) -> gpui::Div {
         .h(usage_h())
         .w_full()
         .rounded(theme::R_FULL)
-        .bg(theme::wash_strong())
+        .bg(theme::wash())
         .child(
             div()
                 .h_full()
@@ -466,7 +466,7 @@ impl Render for CardPreview {
             .items_center()
             .justify_center()
             .gap(theme::s_8() * lift)
-            .rounded(theme::r_8() * lift)
+            .rounded(theme::r_12() * lift)
             .text_size(theme::fs_13() * lift)
             .text_color(theme::text())
             .child(crate::assets::place_visual(
@@ -1395,7 +1395,7 @@ impl HomePage {
             .items_center()
             .justify_center()
             .gap(theme::s_8())
-            .rounded(theme::r_8())
+            .rounded(theme::r_12())
             .bg(card_bg(selected))
             .border_1()
             .border_color(theme::line())
@@ -1583,7 +1583,7 @@ impl HomePage {
             .flex()
             .items_center()
             .gap(theme::s_12())
-            .rounded(theme::r_8())
+            .rounded(theme::r_12())
             .bg(card_bg(selected))
             .border_1()
             .border_color(theme::line())
@@ -1712,7 +1712,7 @@ impl HomePage {
                         .debug_selector(|| "home-focus-ring".to_owned())
                         .absolute()
                         .inset_0()
-                        .rounded(theme::r_8())
+                        .rounded(theme::r_12())
                         .shadow(crate::theme::focus_ring()),
                 )
             })
@@ -2234,7 +2234,7 @@ impl Render for HomePage {
             })
             .collect();
         let cards =
-            |items: Vec<AnyElement>| div().flex().flex_wrap().gap(theme::s_12()).children(items);
+            |items: Vec<AnyElement>| div().flex().flex_wrap().gap(theme::s_16()).children(items);
         let recent_folded = folded(HomePart::Recent, cx);
         let recent_head = show_recent.then(|| {
             let items = self.recent.as_ref().map(Vec::len);

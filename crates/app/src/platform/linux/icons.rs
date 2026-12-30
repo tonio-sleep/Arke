@@ -153,6 +153,21 @@ pub(crate) fn open_with_icon(icon: &str, px: u32) -> Option<Thumbnail> {
     fitted(Icons::system().named(icon, px, false)?, px)
 }
 
+/// The icon of the default desktop app that opens files of type `ext` (lowercase, no dot), `px`
+/// wide, used as the file's logo when it has no thumbnail. Reads only the MIME database,
+/// `mimeapps.list`, and the icon theme; no file of the type is read. Background thread.
+pub(crate) fn default_app_icon(ext: &str, px: u32) -> Option<Thumbnail> {
+    debug_assert!(!arke_core::fs::is_ui_thread());
+    let db = MimeDb::system();
+    let mime = type_of_ext(db, ext)?;
+    let entry = arke_platform::linux::apps::default_for(db, &mime)?;
+    let icon = entry.icon?;
+    if icon.trim().is_empty() {
+        return None;
+    }
+    fitted(Icons::system().named(&icon, px, false)?, px)
+}
+
 /// A command's icon in "More options" (an action's `Icon=` or `Icon-Name=`), at the menu rows'
 /// size; the theme's symbolic icon of that name does when it has no other.
 pub(crate) fn action_icon(icon: &str) -> Option<Thumbnail> {

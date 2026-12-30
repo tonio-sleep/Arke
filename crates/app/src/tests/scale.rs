@@ -260,9 +260,9 @@ fn density_sets_the_gaps_around_the_paper(cx: &mut TestAppContext) {
     cx.simulate_resize(gpui::size(px(1200.), px(700.)));
     cx.run_until_parked();
     for (density, gap, radius) in [
-        (Density::Standard, 4., 8.),
-        (Density::Compact, 2., 6.),
-        (Density::Comfortable, 8., 12.),
+        (Density::Standard, 8., 12.),
+        (Density::Compact, 4., 8.),
+        (Density::Comfortable, 12., 14.),
     ] {
         cx.update(|_, cx| {
             SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.density = density, cx));

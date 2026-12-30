@@ -906,6 +906,10 @@ impl Shell for SystemShell {
         super::icons::icon_resource(path, index, px)
     }
 
+    fn app_icon(&self, ext: &str, px: u32) -> Option<arke_core::thumbs::Thumbnail> {
+        super::icons::default_app_icon(ext, px)
+    }
+
     /// A video's frame, and what the desktop's other thumbnailers make (fonts, documents...):
     /// from the shared thumbnail cache, else made by the thumbnailer and kept there
     /// (`thumbnailer.rs`). Never an error: without a thumbnailer the file has no thumbnail.
