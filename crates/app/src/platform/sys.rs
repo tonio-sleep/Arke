@@ -527,12 +527,17 @@ pub(crate) use super::windows::dragimage::{
     has_thumbnail_handler, registered_default_icon, registered_type_name, runs_with_dropped_files,
 };
 
-/// Parents the modal Arke Picker window to the calling host app window on Windows.
-pub(crate) fn set_picker_owner(child: crate::shell::WindowRef, owner: crate::shell::WindowRef) {
+/// Parents the modal Arke Picker window to `owner` (when given), centers it over `owner`, and
+/// brings it reliably to the foreground above the calling application on Windows.
+pub(crate) fn present_picker_window(
+    child: crate::shell::WindowRef,
+    owner: Option<crate::shell::WindowRef>,
+    center_on_owner: bool,
+) {
     #[cfg(windows)]
-    arke_platform::windows::dialog_shim::set_window_owner(child, owner);
+    arke_platform::windows::dialog_shim::present_picker_window(child, owner, center_on_owner);
     #[cfg(not(windows))]
-    let _ = (child, owner);
+    let _ = (child, owner, center_on_owner);
 }
 
 /// Enables the per-user HKCU Windows Common Item Dialog COM shim (`--dialog-enable`).

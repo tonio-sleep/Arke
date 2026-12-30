@@ -264,6 +264,57 @@ fn live_filter_narrows_visible_entries(cx: &mut TestAppContext) {
     );
 }
 
+#[gpui::test]
+fn sorting_reorders_entries_by_size_and_name(cx: &mut TestAppContext) {
+    let req = PickerRequest {
+        mode: PickerMode::OpenFile,
+        start_dir: Some(PathBuf::from(r"C:\work")),
+        ..PickerRequest::default()
+    };
+    let (view, _reply_slot, vcx) = setup_picker(cx, picker_fs(), req);
+
+    // Default: Name ascending with folders first.
+    assert_eq!(
+        view.read_with(vcx, |this, _| this.visible_names()),
+        vec!["sub", "alpha.txt", "beta.txt", "notes.md", "photo.png"]
+    );
+
+    // Click Size: starts descending (largest first), keeping folders first.
+    view.update(vcx, |this, cx| {
+        this.click_sort_column(SortColumn::Size, cx);
+    });
+    vcx.run_until_parked();
+    let spec = view.read_with(vcx, |this, _| this.sort_spec());
+    assert_eq!(spec.column, SortColumn::Size);
+    assert!(!spec.ascending);
+    assert_eq!(
+        view.read_with(vcx, |this, _| this.visible_names()),
+        vec!["sub", "photo.png", "notes.md", "beta.txt", "alpha.txt"]
+    );
+
+    // Click Size again: flips to ascending (smallest first).
+    view.update(vcx, |this, cx| {
+        this.click_sort_column(SortColumn::Size, cx);
+    });
+    vcx.run_until_parked();
+    assert!(view.read_with(vcx, |this, _| this.sort_spec().ascending));
+    assert_eq!(
+        view.read_with(vcx, |this, _| this.visible_names()),
+        vec!["sub", "alpha.txt", "beta.txt", "notes.md", "photo.png"]
+    );
+
+    // Click Name twice: first switches to Name A-Z, second flips to Z-A.
+    view.update(vcx, |this, cx| {
+        this.click_sort_column(SortColumn::Name, cx);
+        this.click_sort_column(SortColumn::Name, cx);
+    });
+    vcx.run_until_parked();
+    assert_eq!(
+        view.read_with(vcx, |this, _| this.visible_names()),
+        vec!["sub", "photo.png", "notes.md", "beta.txt", "alpha.txt"]
+    );
+}
+
 struct DummyApiEnv;
 
 impl api::Env for DummyApiEnv {

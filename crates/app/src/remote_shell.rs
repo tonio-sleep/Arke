@@ -1284,16 +1284,22 @@ pub(crate) fn allow_redirect(remotes: &Remotes, path: &Path, server: &str, cx: &
     });
 }
 
-/// A hub for tests: keys in memory, nothing remembered, no HTTP.
-#[cfg(test)]
-pub(crate) fn test_remotes() -> Arc<Remotes> {
+/// Lightweight hub with no background remote/phone/HTTP workers, used by standalone Arke Picker
+/// launches so local file dialogs open with minimal startup latency.
+pub(crate) fn local_only() -> Arc<Remotes> {
     Remotes::new(arke_remote::RemotesConfig {
         known_hosts: None,
-        cache_dir: std::env::temp_dir().join(format!("arke-test-remote-{}", std::process::id())),
+        cache_dir: std::env::temp_dir().join(format!("arke-picker-{}", std::process::id())),
         secrets: Arc::new(arke_remote::creds::NoSecrets),
         transport: Arc::new(NoHttp),
         portable: Arc::new(arke_remote::mtp::NoDevices),
     })
+}
+
+/// A hub for tests: keys in memory, nothing remembered, no HTTP.
+#[cfg(test)]
+pub(crate) fn test_remotes() -> Arc<Remotes> {
+    local_only()
 }
 
 /// A hub for tests with these phones, its download cache in `cache_dir`.

@@ -165,11 +165,146 @@ pub fn current_status() -> Result<FullStatus, String> {
     })
 }
 
-/// Parents the Arke Picker modal window to the calling host window so it stays on top of it
-/// without blocking its own message loop.
-pub fn set_window_owner(child: WindowRef, owner: WindowRef) {
+/// Parents `child_hwnd` to `owner_ref`, optionally centers it on `owner_ref`'s monitor work area,
+/// and returns whether the owner window itself has `WS_EX_TOPMOST`.
+fn attach_and_center_on_owner(
+    child_hwnd: HWND,
+    owner_ref: WindowRef,
+    center_on_owner: bool,
+) -> bool {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetWindowLongPtrW, GetWindowRect, IsWindow, SWP_NOACTIVATE, SWP_NOSIZE,
+        SetWindowPos, WS_EX_TOPMOST,
+    };
+
+    if owner_ref.raw() == 0 {
+        return false;
+    }
+    let owner_hwnd = HWND(owner_ref.raw() as *mut core::ffi::c_void);
+    // SAFETY: `IsWindow` validates the caller-provided owner HWND before use.
+    if owner_hwnd == child_hwnd || !unsafe { IsWindow(Some(owner_hwnd)) }.as_bool() {
+        return false;
+    }
+    // SAFETY: Setting GWLP_HWNDPARENT on our own top-level picker HWND keeps Windows'
+    // Z-order manager pinning the picker above the requesting app's window.
+    let _ = unsafe { SetWindowLongPtrW(child_hwnd, GWLP_HWNDPARENT, owner_ref.raw()) };
+
+    // SAFETY: `owner_hwnd` was validated by `IsWindow`.
+    let ex_style = unsafe { GetWindowLongPtrW(owner_hwnd, GWL_EXSTYLE) } as u32;
+    let owner_topmost = (ex_style & WS_EX_TOPMOST.0) != 0;
+
+    if center_on_owner {
+        let mut owner_rect = RECT::default();
+        let mut child_rect = RECT::default();
+        // SAFETY: Both HWNDs are valid and both out pointers are valid stack `RECT`s.
+        let got_owner = unsafe { GetWindowRect(owner_hwnd, &raw mut owner_rect) }.is_ok();
+        // SAFETY: Validated `child_hwnd` and stack `RECT`.
+        let got_child = unsafe { GetWindowRect(child_hwnd, &raw mut child_rect) }.is_ok();
+        if got_owner && got_child {
+            let cw = (child_rect.right - child_rect.left).max(1);
+            let ch = (child_rect.bottom - child_rect.top).max(1);
+            let mut x = owner_rect.left + ((owner_rect.right - owner_rect.left) - cw) / 2;
+            let mut y = owner_rect.top + ((owner_rect.bottom - owner_rect.top) - ch) / 2;
+
+            // Clamp cleanly inside the owner's monitor work area.
+            // SAFETY: Validated `owner_hwnd`.
+            let monitor = unsafe { MonitorFromWindow(owner_hwnd, MONITOR_DEFAULTTONEAREST) };
+            let mut info = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            // SAFETY: `info.cbSize` is initialized and pointer is valid.
+            if unsafe { GetMonitorInfoW(monitor, &raw mut info) }.as_bool() {
+                let work = info.rcWork;
+                x = x.clamp(work.left, (work.right - cw).max(work.left));
+                y = y.clamp(work.top, (work.bottom - ch).max(work.top));
+            }
+            // SAFETY: Repositioning our own picker HWND without resizing.
+            let _ =
+                unsafe { SetWindowPos(child_hwnd, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE) };
+        }
+    }
+    owner_topmost
+}
+
+/// Parents the Arke Picker modal window to `owner` (when provided), centers it over `owner`'s
+/// bounds on the same monitor, and raises it decisively to the foreground above the requesting app.
+pub fn present_picker_window(child: WindowRef, owner: Option<WindowRef>, center_on_owner: bool) {
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, HWND_NOTOPMOST,
+        HWND_TOPMOST, IsWindow, SW_SHOWNORMAL, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+        SetForegroundWindow, SetWindowPos, ShowWindow,
+    };
+
     let child_hwnd = HWND(child.raw() as *mut core::ffi::c_void);
-    // SAFETY: Setting GWLP_HWNDPARENT on our own top-level picker HWND to a valid owner HWND
-    // keeps the picker z-ordered above the host app.
-    let _ = unsafe { SetWindowLongPtrW(child_hwnd, GWLP_HWNDPARENT, owner.raw()) };
+    // SAFETY: `IsWindow` safely validates any HWND.
+    if child_hwnd.0.is_null() || !unsafe { IsWindow(Some(child_hwnd)) }.as_bool() {
+        return;
+    }
+
+    let owner_topmost = owner.is_some_and(|owner_ref| {
+        attach_and_center_on_owner(child_hwnd, owner_ref, center_on_owner)
+    });
+
+    // Ensure visible and pulse topmost so Windows reliably raises the picker above the caller,
+    // then drop back to normal z-order (unless the owner itself is topmost) while GWLP_HWNDPARENT
+    // keeps us strictly above the owner.
+    // SAFETY: Validated `child_hwnd`.
+    let _ = unsafe { ShowWindow(child_hwnd, SW_SHOWNORMAL) };
+    // SAFETY: Validated `child_hwnd`.
+    let _ = unsafe {
+        SetWindowPos(
+            child_hwnd,
+            Some(HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+        )
+    };
+    if !owner_topmost {
+        // SAFETY: Validated `child_hwnd`.
+        let _ = unsafe {
+            SetWindowPos(
+                child_hwnd,
+                Some(HWND_NOTOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+            )
+        };
+    }
+    // SAFETY: Validated `child_hwnd`.
+    let _ = unsafe { BringWindowToTop(child_hwnd) };
+    // SAFETY: Validated `child_hwnd`.
+    if !unsafe { SetForegroundWindow(child_hwnd) }.as_bool() {
+        // SAFETY: Plain Win32 foreground query.
+        let fg = unsafe { GetForegroundWindow() };
+        if !fg.0.is_null() && fg != child_hwnd {
+            // SAFETY: Validated `fg` HWND.
+            let fg_tid = unsafe { GetWindowThreadProcessId(fg, None) };
+            // SAFETY: Plain Win32 thread ID query.
+            let cur_tid = unsafe { GetCurrentThreadId() };
+            if fg_tid != 0 && fg_tid != cur_tid {
+                // SAFETY: Paired attach/detach around foreground handoff.
+                let attached = unsafe { AttachThreadInput(fg_tid, cur_tid, true) }.as_bool();
+                // SAFETY: Validated `child_hwnd`.
+                let _ = unsafe { BringWindowToTop(child_hwnd) };
+                // SAFETY: Validated `child_hwnd`.
+                let _ = unsafe { SetForegroundWindow(child_hwnd) };
+                if attached {
+                    // SAFETY: Releases the temporary thread input attachment.
+                    let _ = unsafe { AttachThreadInput(fg_tid, cur_tid, false) };
+                }
+            }
+        }
+    }
 }

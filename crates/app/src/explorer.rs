@@ -64,7 +64,7 @@ mod frame;
 mod fresh;
 mod get_access;
 pub(crate) mod groups;
-mod header;
+pub(crate) mod header;
 mod held_up;
 mod hover_info;
 pub(crate) use hover_info::{Facts, HoverInfo, HoverList, Spot};

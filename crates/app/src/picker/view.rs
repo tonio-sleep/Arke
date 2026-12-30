@@ -2,15 +2,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Additional terms under section 7 of the license: see NOTICE.
 
-//! Rendering for the Arke Picker modal window: frameless title bar, navigation + breadcrumb/path
-//! bar, type-to-filter box, Favorites/Places/Recents sidebar, virtualized file list with default
-//! app logos, inline New Folder & Save overwrite prompts, and filter/action footer.
+//! Rendering for the Arke Picker modal window: serene two-pane layout with full-color sidebar
+//! navigation, unified quiet top bar (navigation, borderless breadcrumbs, inline search pill,
+//! sort popover, new folder), clickable sortable column headers, virtualized details rows with
+//! default-app logos, and a balanced action footer.
 
 use std::ops::Range;
 
+use arke_core::SortColumn;
 use arke_core::file_look::Look;
 use arke_core::filetype::file_kind;
-use arke_core::format::format_size_column;
+use arke_core::format::{format_count, format_size_column, type_label};
 use gpui::{
     AnyElement, Context, Focusable as _, FontWeight, InteractiveElement as _, MouseButton,
     MouseDownEvent, Pixels, Render, SharedString, Window, div, img, prelude::*, svg, uniform_list,
@@ -23,9 +25,10 @@ use super::{
     PickerOpenSelectedFolder, PickerPageDown, PickerPageUp, PickerRefresh, PickerSelectAll,
     PickerView, SidebarItem, default_cancel_label, default_ok_label, default_title,
 };
-use crate::assets::Icon;
+use crate::assets::{self, Icon};
 use crate::chrome::ChromeExt as _;
 use crate::components::{Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize};
+use crate::explorer::header::{SortedBy, label_cell};
 use crate::file_icons;
 use crate::folder_icon::folder_icon;
 use crate::media::{MediaKey, icon_source_px};
@@ -44,7 +47,7 @@ impl Render for PickerView {
             .track_focus(&self.list_focus)
             .size_full()
             .flex()
-            .flex_col()
+            .flex_row()
             .bg(theme::frame())
             .text_color(theme::text())
             .ui_font()
@@ -132,7 +135,10 @@ impl Render for PickerView {
                 }
             }))
             .on_action(cx.listener(|this, _: &PickerCancel, window, cx| {
-                if this.filter_menu_open {
+                if this.sort_menu_open {
+                    this.sort_menu_open = false;
+                    cx.notify();
+                } else if this.filter_menu_open {
                     this.filter_menu_open = false;
                     cx.notify();
                 } else if this.overwrite.is_some() {
@@ -156,33 +162,55 @@ impl Render for PickerView {
                 }
             }));
 
-        root.child(self.render_title_bar(&title, cx))
-            .child(self.render_toolbar(cx))
-            .children(self.render_new_folder_bar(cx))
-            .children(self.render_overwrite_bar(cx))
-            .child(self.render_body(window, cx))
-            .child(self.render_footer(&ok_label, &cancel_label, cx))
+        root.child(self.render_sidebar_pane(&title, cx))
+            .child(self.render_main_pane(&ok_label, &cancel_label, window, cx))
     }
 }
 
 impl PickerView {
-    fn render_title_bar(&self, title: &str, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .id("picker-title-bar")
-            .h(theme::h_bar())
-            .flex_none()
+    /// Full-height left sidebar: calm window title on top, followed by cleanly separated groups
+    /// with full-color known-folder and drive icons.
+    fn render_sidebar_pane(&self, title: &str, cx: &mut Context<Self>) -> AnyElement {
+        let mut nav = div()
+            .id("picker-sidebar")
+            .flex_1()
+            .min_h_0()
             .flex()
-            .items_center()
-            .px(theme::s_12())
-            .gap(theme::s_8())
+            .flex_col()
+            .px(theme::s_8())
+            .pb(theme::s_12())
+            .gap(theme::s_16())
+            .overflow_y_scroll();
+
+        if !self.favorites.is_empty() {
+            nav = nav.child(self.render_sidebar_section("Favorites", "fav", &self.favorites, cx));
+        }
+        if !self.quick_places.is_empty() {
+            nav =
+                nav.child(self.render_sidebar_section("Folders", "quick", &self.quick_places, cx));
+        }
+        if !self.drives.is_empty() {
+            nav = nav.child(self.render_sidebar_section("Drives", "drive", &self.drives, cx));
+        }
+        if !self.recents.is_empty() {
+            nav = nav.child(self.render_sidebar_section("Recent", "recent", &self.recents, cx));
+        }
+
+        div()
+            .id("picker-sidebar-pane")
+            .w(theme::width_for_text(204.))
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
             .child(
                 div()
                     .id("picker-title-drag")
-                    .flex_1()
-                    .h_full()
+                    .h(theme::h_bar())
+                    .flex_none()
                     .flex()
                     .items_center()
-                    .gap(theme::s_8())
+                    .px(theme::s_16())
                     .caption_area(gpui::WindowControlArea::Drag)
                     .child(
                         div()
@@ -191,28 +219,133 @@ impl PickerView {
                             .text_color(theme::text())
                             .truncate()
                             .child(SharedString::from(title.to_owned())),
-                    )
-                    .when_some(self.request.caller_process.clone(), |d, caller| {
-                        d.child(
-                            div()
-                                .text_size(theme::fs_12())
-                                .text_color(theme::text_subtle())
-                                .truncate()
-                                .child(SharedString::from(caller)),
-                        )
-                    }),
+                    ),
             )
-            .child(
-                IconButton::new("picker-close", Icon::Close, "Close")
-                    .size(IconButtonSize::Medium)
-                    .quiet()
-                    .selector("picker-close")
-                    .on_click(cx.listener(|this, _, window, cx| this.cancel(window, cx))),
-            )
+            .child(nav)
             .into_any_element()
     }
 
-    fn render_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_sidebar_section(
+        &self,
+        heading: &str,
+        id_prefix: &'static str,
+        items: &[SidebarItem],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut section = div().flex().flex_col().gap(theme::s_2()).child(
+            div()
+                .px(theme::s_8())
+                .pb(theme::s_4())
+                .text_size(theme::fs_11())
+                .font_weight(theme::FW_STRONG)
+                .text_color(theme::text_subtle())
+                .child(SharedString::from(heading.to_owned())),
+        );
+        for (ix, item) in items.iter().enumerate() {
+            let active = self.current_dir == item.path;
+            let target = item.path.clone();
+            let icon_color = if active {
+                theme::text()
+            } else {
+                theme::text_muted()
+            };
+            section = section.child(
+                div()
+                    .id((id_prefix, ix))
+                    .h(theme::h_row_tight())
+                    .px(theme::s_8())
+                    .rounded(theme::r_row())
+                    .flex()
+                    .items_center()
+                    .gap(theme::s_8())
+                    .cursor_pointer()
+                    .bg(if active {
+                        theme::wash_strong()
+                    } else {
+                        theme::clear()
+                    })
+                    .hover(|s| if active { s } else { s.bg(theme::wash()) })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                            this.navigate(target.clone(), PickerNav::Push, cx);
+                            window.focus(&this.list_focus, cx);
+                        }),
+                    )
+                    .child(assets::place_visual(
+                        &item.path,
+                        item.icon,
+                        theme::icon(),
+                        icon_color,
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(theme::fs_13())
+                            .font_weight(if active {
+                                theme::FW_STRONG
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .text_color(if active {
+                                theme::text()
+                            } else {
+                                theme::text_muted()
+                            })
+                            .truncate()
+                            .child(SharedString::from(item.label.clone())),
+                    ),
+            );
+        }
+        section.into_any_element()
+    }
+
+    /// Elevated right content sheet: unified quiet header bar, clickable column headers,
+    /// breathable file list, floating sort/filter popovers, and balanced action footer.
+    fn render_main_pane(
+        &mut self,
+        ok_label: &str,
+        cancel_label: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut sheet = div()
+            .id("picker-paper")
+            .relative()
+            .size_full()
+            .rounded(theme::r_paper())
+            .bg(theme::paper())
+            .border_1()
+            .border_color(theme::line())
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .child(self.render_header_bar(cx))
+            .children(self.render_new_folder_bar(cx))
+            .children(self.render_overwrite_bar(cx))
+            .child(self.render_column_headers(cx))
+            .child(self.render_list_body(window, cx))
+            .child(self.render_footer(ok_label, cancel_label, cx));
+
+        if self.sort_menu_open {
+            sheet = sheet.child(self.render_sort_popover(cx));
+        }
+        if self.filter_menu_open && !self.request.filters.is_empty() {
+            sheet = sheet.child(self.render_filter_popover(cx));
+        }
+
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .py(theme::s_8())
+            .pr(theme::s_8())
+            .child(sheet)
+            .into_any_element()
+    }
+
+    fn render_header_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let can_back = !self.back_stack.is_empty();
         let can_forward = !self.forward_stack.is_empty();
         let can_up = self
@@ -220,49 +353,52 @@ impl PickerView {
             .parent()
             .is_some_and(|p| p != self.current_dir.as_path());
         let filter_has_text = !self.filter_input.read(cx).text().is_empty();
+        let sort_dir = if self.sort.ascending { "↑" } else { "↓" };
+        let sort_caption = format!("{} {sort_dir}", self.sort_label());
 
         div()
             .id("picker-toolbar")
+            .h(theme::h_bar())
             .flex_none()
             .flex()
             .items_center()
-            .px(theme::s_12())
-            .pb(theme::s_8())
-            .gap(theme::s_6())
+            .px(theme::s_8())
+            .gap(theme::s_4())
+            .border_b_1()
+            .border_color(theme::line())
             .child(
-                IconButton::new("picker-back", Icon::ArrowLeft, "Back")
-                    .size(IconButtonSize::Medium)
-                    .disabled(!can_back)
-                    .on_click(cx.listener(|this, _, _, cx| this.go_back(cx))),
-            )
-            .child(
-                IconButton::new("picker-forward", Icon::ArrowRight, "Forward")
-                    .size(IconButtonSize::Medium)
-                    .disabled(!can_forward)
-                    .on_click(cx.listener(|this, _, _, cx| this.go_forward(cx))),
-            )
-            .child(
-                IconButton::new("picker-up", Icon::ArrowUp, "Up")
-                    .size(IconButtonSize::Medium)
-                    .disabled(!can_up)
-                    .on_click(cx.listener(|this, _, _, cx| this.go_up(cx))),
-            )
-            .child(
-                IconButton::new("picker-refresh", Icon::Refresh, "Refresh")
-                    .size(IconButtonSize::Medium)
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(theme::s_2())
+                    .child(
+                        IconButton::new("picker-back", Icon::ArrowLeft, "Back")
+                            .size(IconButtonSize::Small)
+                            .quiet()
+                            .disabled(!can_back)
+                            .on_click(cx.listener(|this, _, _, cx| this.go_back(cx))),
+                    )
+                    .child(
+                        IconButton::new("picker-forward", Icon::ArrowRight, "Forward")
+                            .size(IconButtonSize::Small)
+                            .quiet()
+                            .disabled(!can_forward)
+                            .on_click(cx.listener(|this, _, _, cx| this.go_forward(cx))),
+                    )
+                    .child(
+                        IconButton::new("picker-up", Icon::ArrowUp, "Up")
+                            .size(IconButtonSize::Small)
+                            .quiet()
+                            .disabled(!can_up)
+                            .on_click(cx.listener(|this, _, _, cx| this.go_up(cx))),
+                    ),
             )
             .child(self.render_path_bar(cx))
             .child(
-                IconButton::new("picker-new-folder", Icon::FolderPlus, "New folder")
-                    .size(IconButtonSize::Medium)
-                    .selector("picker-new-folder")
-                    .on_click(cx.listener(|this, _, window, cx| this.start_new_folder(window, cx))),
-            )
-            .child(
                 div()
                     .id("picker-filter-box")
-                    .w(theme::width_for_text(210.))
+                    .w(theme::width_for_text(168.))
                     .h(theme::h_ctl_sm())
                     .flex_none()
                     .flex()
@@ -270,9 +406,7 @@ impl PickerView {
                     .px(theme::s_8())
                     .gap(theme::s_4())
                     .rounded(theme::r_8())
-                    .bg(theme::surface())
-                    .border_1()
-                    .border_color(theme::line())
+                    .bg(theme::wash())
                     .child(
                         svg()
                             .path(Icon::Search.path())
@@ -295,6 +429,31 @@ impl PickerView {
                                 })),
                         )
                     }),
+            )
+            .child(
+                Button::new("picker-sort-toggle", sort_caption)
+                    .variant(ButtonVariant::Quiet)
+                    .size(ButtonSize::Small)
+                    .selector("picker-sort-toggle")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.sort_menu_open = !this.sort_menu_open;
+                        this.filter_menu_open = false;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                IconButton::new("picker-new-folder", Icon::FolderPlus, "New folder")
+                    .size(IconButtonSize::Small)
+                    .quiet()
+                    .selector("picker-new-folder")
+                    .on_click(cx.listener(|this, _, window, cx| this.start_new_folder(window, cx))),
+            )
+            .child(
+                IconButton::new("picker-close", Icon::Close, "Close")
+                    .size(IconButtonSize::Small)
+                    .quiet()
+                    .selector("picker-close")
+                    .on_click(cx.listener(|this, _, window, cx| this.cancel(window, cx))),
             )
             .into_any_element()
     }
@@ -326,13 +485,9 @@ impl PickerView {
             .h(theme::h_ctl_sm())
             .flex()
             .items_center()
-            .px(theme::s_8())
+            .px(theme::s_4())
             .gap(theme::s_2())
-            .overflow_hidden()
-            .rounded(theme::r_8())
-            .bg(theme::surface())
-            .border_1()
-            .border_color(theme::line());
+            .overflow_hidden();
 
         for (ix, (label, path)) in crumbs.into_iter().enumerate() {
             if ix > 0 {
@@ -377,6 +532,7 @@ impl PickerView {
             );
         }
 
+        // Trailing blank space: click to edit path directly, drag to move window.
         bar = bar.child(
             div()
                 .id("picker-path-blank")
@@ -395,6 +551,101 @@ impl PickerView {
         bar.into_any_element()
     }
 
+    fn render_column_headers(&self, cx: &mut Context<Self>) -> AnyElement {
+        let show_file_cols = !self.request.mode.is_folder();
+        let sorted_for = |col: SortColumn| {
+            (self.sort.column == col).then_some(SortedBy::alone(self.sort.ascending))
+        };
+
+        let mut row = div()
+            .id("picker-col-headers")
+            .h(theme::h_row_tight())
+            .flex_none()
+            .flex()
+            .items_center()
+            .px(theme::s_16())
+            .gap(theme::s_12())
+            .border_b_1()
+            .border_color(theme::line())
+            .text_size(theme::fs_12())
+            .text_color(theme::text_subtle())
+            .child(
+                label_cell(
+                    "picker-col-name",
+                    || "picker-col-name".to_owned(),
+                    "Name".into(),
+                    sorted_for(SortColumn::Name),
+                    true,
+                )
+                .flex_1()
+                .min_w_0()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                        this.click_sort_column(SortColumn::Name, cx);
+                    }),
+                ),
+            )
+            .child(
+                label_cell(
+                    "picker-col-modified",
+                    || "picker-col-modified".to_owned(),
+                    "Modified".into(),
+                    sorted_for(SortColumn::Modified),
+                    true,
+                )
+                .w(theme::col_modified())
+                .flex_none()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                        this.click_sort_column(SortColumn::Modified, cx);
+                    }),
+                ),
+            );
+
+        if show_file_cols {
+            row = row
+                .child(
+                    label_cell(
+                        "picker-col-type",
+                        || "picker-col-type".to_owned(),
+                        "Type".into(),
+                        sorted_for(SortColumn::Type),
+                        true,
+                    )
+                    .w(theme::col_type())
+                    .flex_none()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                            this.click_sort_column(SortColumn::Type, cx);
+                        }),
+                    ),
+                )
+                .child(
+                    label_cell(
+                        "picker-col-size",
+                        || "picker-col-size".to_owned(),
+                        "Size".into(),
+                        sorted_for(SortColumn::Size),
+                        true,
+                    )
+                    .w(theme::col_size())
+                    .flex_none()
+                    .justify_end()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                            this.click_sort_column(SortColumn::Size, cx);
+                        }),
+                    ),
+                );
+        }
+
+        row.into_any_element()
+    }
+
     fn render_new_folder_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.creating_folder {
             return None;
@@ -404,14 +655,11 @@ impl PickerView {
                 .id("picker-new-folder-bar")
                 .debug_selector(|| "picker-new-folder-bar".to_owned())
                 .flex_none()
-                .mx(theme::s_12())
-                .mb(theme::s_8())
                 .px(theme::s_12())
                 .py(theme::s_8())
-                .rounded(theme::r_8())
                 .bg(theme::surface())
-                .border_1()
-                .border_color(theme::signal_line())
+                .border_b_1()
+                .border_color(theme::line())
                 .flex()
                 .items_center()
                 .gap(theme::s_8())
@@ -426,7 +674,20 @@ impl PickerView {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(self.new_folder_input.clone()),
+                        .h(theme::h_ctl_sm())
+                        .px(theme::s_8())
+                        .rounded(theme::r_8())
+                        .bg(theme::paper())
+                        .border_1()
+                        .border_color(theme::signal_line())
+                        .flex()
+                        .items_center()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(self.new_folder_input.clone()),
+                        ),
                 )
                 .child(
                     Button::new("picker-create-folder-ok", "Create")
@@ -438,7 +699,7 @@ impl PickerView {
                 )
                 .child(
                     Button::new("picker-create-folder-cancel", "Cancel")
-                        .variant(ButtonVariant::Standard)
+                        .variant(ButtonVariant::Quiet)
                         .size(ButtonSize::Small)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.creating_folder = false;
@@ -458,13 +719,10 @@ impl PickerView {
                 .id("picker-overwrite-bar")
                 .debug_selector(|| "picker-overwrite-bar".to_owned())
                 .flex_none()
-                .mx(theme::s_12())
-                .mb(theme::s_8())
                 .px(theme::s_12())
                 .py(theme::s_8())
-                .rounded(theme::r_8())
                 .bg(theme::surface())
-                .border_1()
+                .border_b_1()
                 .border_color(theme::danger())
                 .flex()
                 .items_center()
@@ -495,7 +753,7 @@ impl PickerView {
                 )
                 .child(
                     Button::new("picker-overwrite-no", "Keep Editing")
-                        .variant(ButtonVariant::Standard)
+                        .variant(ButtonVariant::Quiet)
                         .size(ButtonSize::Small)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.overwrite = None;
@@ -508,23 +766,23 @@ impl PickerView {
         )
     }
 
-    fn render_body(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_list_body(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let scale = window.scale_factor();
         let row_count = self.visible.len();
-        let list_view: AnyElement = if let Some(err) = &self.load_error {
+        let content: AnyElement = if let Some(err) = &self.load_error {
             div()
                 .size_full()
                 .flex()
                 .items_center()
                 .justify_center()
-                .px(theme::s_16())
+                .px(theme::s_24())
                 .text_size(theme::fs_13())
                 .text_color(theme::danger())
                 .child(SharedString::from(err.clone()))
                 .into_any_element()
         } else if row_count == 0 {
             let empty_msg = if self.loading {
-                "Loading..."
+                "Loading folder..."
             } else if !self.filter_input.read(cx).text().trim().is_empty() {
                 "No items match your filter."
             } else if self.request.mode.is_folder() {
@@ -558,121 +816,19 @@ impl PickerView {
         div()
             .flex_1()
             .min_h_0()
-            .flex()
-            .px(theme::s_12())
-            .gap(theme::s_8())
-            .child(self.render_sidebar(cx))
-            .child(
-                div()
-                    .id("picker-paper")
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .rounded(theme::r_paper())
-                    .bg(theme::paper())
-                    .border_1()
-                    .border_color(theme::line())
-                    .overflow_hidden()
-                    .py(theme::s_4())
-                    .child(list_view),
-            )
-            .into_any_element()
-    }
-
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut col = div()
-            .id("picker-sidebar")
-            .w(theme::width_for_text(210.))
-            .flex_none()
-            .h_full()
-            .flex()
-            .flex_col()
-            .gap(theme::s_12())
             .py(theme::s_4())
-            .overflow_y_scroll();
-
-        if !self.favorites.is_empty() {
-            col = col.child(self.render_sidebar_section("Favorites", "fav", &self.favorites, cx));
-        }
-        if !self.places.is_empty() {
-            col = col.child(self.render_sidebar_section("Places", "place", &self.places, cx));
-        }
-        if !self.recents.is_empty() {
-            col = col.child(self.render_sidebar_section("Recent", "recent", &self.recents, cx));
-        }
-        col.into_any_element()
-    }
-
-    fn render_sidebar_section(
-        &self,
-        heading: &str,
-        id_prefix: &'static str,
-        items: &[SidebarItem],
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let mut section = div().flex().flex_col().gap(theme::s_2()).child(
-            div()
-                .px(theme::s_8())
-                .pb(theme::s_2())
-                .text_size(theme::fs_12())
-                .font_weight(theme::FW_STRONG)
-                .text_color(theme::text_subtle())
-                .child(SharedString::from(heading.to_owned())),
-        );
-        for (ix, item) in items.iter().enumerate() {
-            let active = self.current_dir == item.path;
-            let target = item.path.clone();
-            section = section.child(
-                div()
-                    .id((id_prefix, ix))
-                    .h(theme::h_row_tight())
-                    .px(theme::s_8())
-                    .rounded(theme::r_row())
-                    .flex()
-                    .items_center()
-                    .gap(theme::s_8())
-                    .cursor_pointer()
-                    .bg(if active {
-                        theme::wash_strong()
-                    } else {
-                        theme::clear()
-                    })
-                    .hover(|s| s.bg(theme::wash()))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                            this.navigate(target.clone(), PickerNav::Push, cx);
-                            window.focus(&this.list_focus, cx);
-                        }),
-                    )
-                    .child(
-                        svg()
-                            .path(item.icon.path())
-                            .size(theme::icon())
-                            .flex_none()
-                            .text_color(if active {
-                                theme::signal()
-                            } else {
-                                theme::text_muted()
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(theme::fs_13())
-                            .font_weight(if active {
-                                theme::FW_STRONG
-                            } else {
-                                FontWeight::NORMAL
-                            })
-                            .text_color(theme::text())
-                            .truncate()
-                            .child(SharedString::from(item.label.clone())),
-                    ),
-            );
-        }
-        section.into_any_element()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    if this.sort_menu_open || this.filter_menu_open {
+                        this.sort_menu_open = false;
+                        this.filter_menu_open = false;
+                        cx.notify();
+                    }
+                }),
+            )
+            .child(content)
+            .into_any_element()
     }
 
     fn render_rows(
@@ -683,6 +839,7 @@ impl PickerView {
     ) -> Vec<AnyElement> {
         let icon_side: Pixels = theme::icon();
         let px_side = icon_source_px(f32::from(icon_side), scale);
+        let show_file_cols = !self.request.mode.is_folder();
 
         let mut badge_keys: Vec<Option<MediaKey>> = Vec::with_capacity(range.len());
         let mut wanted: Vec<MediaKey> = Vec::new();
@@ -725,74 +882,303 @@ impl PickerView {
                 file_icons::icon(look, icon_side)
             };
 
-            let size_label = if entry.is_dir_like() {
+            let modified_label = entry
+                .modified
+                .map(|t| self.services.shell.format_time_short(t))
+                .unwrap_or_default();
+            let kind_label = if show_file_cols {
+                type_label(&entry)
+            } else {
+                String::new()
+            };
+            let size_label = if !show_file_cols || entry.is_dir_like() {
                 String::new()
             } else {
                 format_size_column(entry.size)
             };
 
-            rows.push(
-                div()
-                    .id(("picker-row", vis_ix))
-                    .debug_selector(move || format!("picker-row-{vis_ix}"))
-                    .h(theme::h_row())
-                    .mx(theme::s_6())
-                    .px(theme::s_8())
-                    .rounded(theme::r_row())
-                    .flex()
-                    .items_center()
-                    .gap(theme::s_8())
-                    .cursor_pointer()
-                    .bg(if is_selected {
-                        theme::selection()
-                    } else {
-                        theme::clear()
-                    })
-                    .border_1()
-                    .border_color(if is_cursor {
-                        theme::signal_line()
-                    } else {
-                        theme::clear()
-                    })
-                    .hover(|s| if is_selected { s } else { s.bg(theme::wash()) })
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                            window.focus(&this.list_focus, cx);
-                            if event.click_count >= 2 {
-                                this.activate_row(vis_ix, window, cx);
-                            } else if event.modifiers.control {
-                                this.toggle_select(vis_ix, cx);
-                            } else if event.modifiers.shift {
-                                this.extend_select(vis_ix, cx);
-                            } else {
-                                this.select_single(vis_ix, cx);
-                            }
-                        }),
-                    )
-                    .child(icon_el)
+            let row_bg = if is_selected {
+                theme::selection()
+            } else if is_cursor {
+                theme::wash()
+            } else {
+                theme::clear()
+            };
+
+            let mut row = div()
+                .id(("picker-row", vis_ix))
+                .debug_selector(move || format!("picker-row-{vis_ix}"))
+                .h(theme::h_row())
+                .mx(theme::s_8())
+                .px(theme::s_8())
+                .rounded(theme::r_row())
+                .flex()
+                .items_center()
+                .gap(theme::s_12())
+                .cursor_pointer()
+                .bg(row_bg)
+                .hover(|s| if is_selected { s } else { s.bg(theme::wash()) })
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        this.sort_menu_open = false;
+                        this.filter_menu_open = false;
+                        window.focus(&this.list_focus, cx);
+                        if event.click_count >= 2 {
+                            this.activate_row(vis_ix, window, cx);
+                        } else if event.modifiers.control {
+                            this.toggle_select(vis_ix, cx);
+                        } else if event.modifiers.shift {
+                            this.extend_select(vis_ix, cx);
+                        } else {
+                            this.select_single(vis_ix, cx);
+                        }
+                    }),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(theme::s_8())
+                        .child(icon_el)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(theme::fs_13())
+                                .text_color(theme::text())
+                                .truncate()
+                                .child(SharedString::from(entry.name.to_string())),
+                        ),
+                )
+                .child(
+                    div()
+                        .w(theme::col_modified())
+                        .flex_none()
+                        .text_size(theme::fs_12())
+                        .text_color(theme::text_subtle())
+                        .truncate()
+                        .child(SharedString::from(modified_label)),
+                );
+
+            if show_file_cols {
+                row = row
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(theme::fs_13())
-                            .text_color(theme::text())
+                            .w(theme::col_type())
+                            .flex_none()
+                            .text_size(theme::fs_12())
+                            .text_color(theme::text_subtle())
                             .truncate()
-                            .child(SharedString::from(entry.name.to_string())),
+                            .child(SharedString::from(kind_label)),
                     )
-                    .when(!size_label.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .flex_none()
-                                .text_size(theme::fs_12())
-                                .text_color(theme::text_subtle())
-                                .child(SharedString::from(size_label)),
-                        )
-                    })
-                    .into_any_element(),
-            );
+                    .child(
+                        div()
+                            .w(theme::col_size())
+                            .flex_none()
+                            .flex()
+                            .justify_end()
+                            .text_size(theme::fs_12())
+                            .text_color(theme::text_subtle())
+                            .truncate()
+                            .child(SharedString::from(size_label)),
+                    );
+            }
+
+            rows.push(row.into_any_element());
         }
         rows
+    }
+
+    /// Floating Sort menu overlay anchored under the header bar (zero layout shift).
+    fn render_sort_popover(&self, cx: &mut Context<Self>) -> AnyElement {
+        let columns: &[(SortColumn, &str)] = if self.request.mode.is_folder() {
+            &[
+                (SortColumn::Name, "Name"),
+                (SortColumn::Modified, "Date modified"),
+                (SortColumn::Created, "Date created"),
+            ]
+        } else {
+            &[
+                (SortColumn::Name, "Name"),
+                (SortColumn::Modified, "Date modified"),
+                (SortColumn::Type, "Type"),
+                (SortColumn::Size, "Size"),
+                (SortColumn::Created, "Date created"),
+                (SortColumn::Extension, "Extension"),
+            ]
+        };
+
+        let mut menu = div()
+            .id("picker-sort-menu")
+            .debug_selector(|| "picker-sort-menu".to_owned())
+            .absolute()
+            .top(theme::h_bar())
+            .right(theme::s_8())
+            .w(theme::width_for_text(204.))
+            .p(theme::s_6())
+            .rounded(theme::r_8())
+            .bg(theme::surface())
+            .border_1()
+            .border_color(theme::line_strong())
+            .shadow(theme::elev_2())
+            .flex()
+            .flex_col()
+            .gap(theme::s_2())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+
+        for &(col, label) in columns {
+            let active = self.sort.column == col;
+            menu = menu.child(self.render_menu_option(
+                ("picker-sort-col", col as usize),
+                label,
+                active,
+                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                    this.click_sort_column(col, cx);
+                    this.sort_menu_open = false;
+                    cx.notify();
+                }),
+            ));
+        }
+
+        menu = menu
+            .child(
+                div()
+                    .my(theme::s_4())
+                    .border_b_1()
+                    .border_color(theme::line()),
+            )
+            .child(self.render_menu_option(
+                ("picker-sort-dir", 0usize),
+                "Ascending",
+                self.sort.ascending,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    this.set_sort_direction(true, cx);
+                    this.sort_menu_open = false;
+                    cx.notify();
+                }),
+            ))
+            .child(self.render_menu_option(
+                ("picker-sort-dir", 1usize),
+                "Descending",
+                !self.sort.ascending,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    this.set_sort_direction(false, cx);
+                    this.sort_menu_open = false;
+                    cx.notify();
+                }),
+            ))
+            .child(
+                div()
+                    .my(theme::s_4())
+                    .border_b_1()
+                    .border_color(theme::line()),
+            )
+            .child(self.render_menu_option(
+                ("picker-sort-opt", 0usize),
+                "Folders first",
+                self.sort.always_first,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    this.toggle_folders_first(cx);
+                    this.sort_menu_open = false;
+                    cx.notify();
+                }),
+            ))
+            .child(self.render_menu_option(
+                ("picker-sort-opt", 1usize),
+                "Show hidden files",
+                self.show_hidden,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    this.toggle_show_hidden(cx);
+                }),
+            ));
+
+        menu.into_any_element()
+    }
+
+    /// Floating Filter menu overlay anchored above the footer (zero layout shift).
+    fn render_filter_popover(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut menu = div()
+            .id("picker-filter-menu")
+            .debug_selector(|| "picker-filter-menu".to_owned())
+            .absolute()
+            .bottom(theme::h_bar())
+            .right(theme::s_12())
+            .p(theme::s_6())
+            .rounded(theme::r_8())
+            .bg(theme::surface())
+            .border_1()
+            .border_color(theme::line_strong())
+            .shadow(theme::elev_2())
+            .flex()
+            .flex_col()
+            .gap(theme::s_2())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+
+        for (ix, filter) in self.request.filters.iter().enumerate() {
+            let active = ix == self.active_filter;
+            let label = format!("{} ({})", filter.name, filter.spec_string());
+            menu = menu.child(self.render_menu_option(
+                ("picker-filter-opt", ix),
+                &label,
+                active,
+                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                    this.pick_filter(ix, cx);
+                }),
+            ));
+        }
+        menu.into_any_element()
+    }
+
+    fn render_menu_option(
+        &self,
+        id: (&'static str, usize),
+        label: &str,
+        checked: bool,
+        on_down: impl Fn(&MouseDownEvent, &mut Window, &mut gpui::App) + 'static,
+    ) -> AnyElement {
+        div()
+            .id(id)
+            .h(theme::h_row_tight())
+            .px(theme::s_8())
+            .rounded(theme::r_4())
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(theme::s_12())
+            .cursor_pointer()
+            .bg(if checked {
+                theme::wash_strong()
+            } else {
+                theme::clear()
+            })
+            .hover(|s| s.bg(theme::wash()))
+            .on_mouse_down(MouseButton::Left, on_down)
+            .child(
+                div()
+                    .text_size(theme::fs_13())
+                    .font_weight(if checked {
+                        theme::FW_STRONG
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(theme::text())
+                    .truncate()
+                    .child(SharedString::from(label.to_owned())),
+            )
+            .when(checked, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .text_size(theme::fs_12())
+                        .font_weight(theme::FW_STRONG)
+                        .text_color(theme::signal())
+                        .child("✓"),
+                )
+            })
+            .into_any_element()
     }
 
     fn render_footer(
@@ -808,7 +1194,9 @@ impl PickerView {
             .flex_col()
             .px(theme::s_12())
             .py(theme::s_8())
-            .gap(theme::s_8());
+            .gap(theme::s_6())
+            .border_t_1()
+            .border_color(theme::line());
 
         if let Some(err) = &self.status_error {
             footer = footer.child(
@@ -819,50 +1207,6 @@ impl PickerView {
             );
         }
 
-        if self.filter_menu_open && !self.request.filters.is_empty() {
-            let mut menu = div()
-                .id("picker-filter-menu")
-                .p(theme::s_4())
-                .rounded(theme::r_8())
-                .bg(theme::surface())
-                .border_1()
-                .border_color(theme::line_strong())
-                .shadow(theme::elev_2())
-                .flex()
-                .flex_col()
-                .gap(theme::s_2());
-            for (ix, filter) in self.request.filters.iter().enumerate() {
-                let active = ix == self.active_filter;
-                let label = format!("{} ({})", filter.name, filter.spec_string());
-                menu = menu.child(
-                    div()
-                        .id(("picker-filter-opt", ix))
-                        .h(theme::h_row_tight())
-                        .px(theme::s_8())
-                        .rounded(theme::r_4())
-                        .flex()
-                        .items_center()
-                        .cursor_pointer()
-                        .bg(if active {
-                            theme::selection()
-                        } else {
-                            theme::clear()
-                        })
-                        .hover(|s| s.bg(theme::wash()))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                                this.pick_filter(ix, cx);
-                            }),
-                        )
-                        .text_size(theme::fs_13())
-                        .text_color(theme::text())
-                        .child(SharedString::from(label)),
-                );
-            }
-            footer = footer.child(menu);
-        }
-
         let left_slot: AnyElement = if self.request.mode.is_save() {
             let label = self
                 .request
@@ -870,7 +1214,7 @@ impl PickerView {
                 .as_deref()
                 .map(|s| s.replace('&', ""))
                 .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| "File name:".to_owned());
+                .unwrap_or_else(|| "File name".to_owned());
             div()
                 .flex_1()
                 .min_w_0()
@@ -880,7 +1224,7 @@ impl PickerView {
                 .child(
                     div()
                         .flex_none()
-                        .text_size(theme::fs_13())
+                        .text_size(theme::fs_12())
                         .text_color(theme::text_muted())
                         .child(SharedString::from(label)),
                 )
@@ -904,7 +1248,7 @@ impl PickerView {
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(theme::fs_13())
+                .text_size(theme::fs_12())
                 .text_color(theme::text_muted())
                 .truncate()
                 .child(SharedString::from(summary))
@@ -924,12 +1268,13 @@ impl PickerView {
                 .get(self.active_filter)
                 .map_or_else(|| "All files".to_owned(), |f| f.name.clone());
             row = row.child(
-                Button::new("picker-filter-toggle", active_name)
-                    .variant(ButtonVariant::Standard)
+                Button::new("picker-filter-toggle", format!("{active_name} ▾"))
+                    .variant(ButtonVariant::Soft)
                     .size(ButtonSize::Regular)
                     .selector("picker-filter-toggle")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.filter_menu_open = !this.filter_menu_open;
+                        this.sort_menu_open = false;
                         cx.notify();
                     })),
             );
@@ -955,16 +1300,22 @@ impl PickerView {
     }
 
     fn selection_summary(&self) -> String {
+        let total = self.visible.len();
+        let total_label = if total == 1 {
+            "1 item".to_owned()
+        } else {
+            format!("{} items", format_count(total))
+        };
         let count = self.selected.len();
         if count == 0 {
-            return self.current_dir.display().to_string();
+            return total_label;
         }
         if count == 1
             && let Some(&ix) = self.selected.iter().next()
             && let Some(entry) = self.entry_at(ix)
         {
-            return entry.name.to_string();
+            return format!("{total_label} · {}", entry.name);
         }
-        format!("{count} items selected")
+        format!("{total_label} · {count} selected")
     }
 }

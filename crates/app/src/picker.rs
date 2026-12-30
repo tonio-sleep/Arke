@@ -23,20 +23,23 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use arke_core::dialog_shim::{LAST_DIRS_FILE, PickerMode, PickerReply, PickerRequest};
-use arke_core::{DirService, Entry, Gen, IoEvent, ListOptions, SortSpec};
+use arke_core::{DirService, Entry, Gen, IoEvent, ListOptions, SortColumn, SortSpec};
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, KeyBinding,
     ScrollStrategy, Subscription, TitlebarOptions, UniformListScrollHandle, Window, WindowBounds,
     WindowHandle, WindowOptions, actions, size,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::assets::{Assets, Icon};
 use crate::explorer::Services;
 use crate::media::MediaStore;
 use crate::settings::SettingsStore;
-use crate::shell::{FileOp, Place, PlaceKind, WindowRef, window_ref};
+use crate::shell::{FileOp, KnownFolder, Place, PlaceKind, WindowRef, window_ref};
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
+
+const PICKER_PREFS_FILE: &str = "picker-prefs.json";
 
 actions!(
     arke_picker,
@@ -150,15 +153,22 @@ pub(crate) struct PickerView {
     pub(super) selected: HashSet<usize>,
     /// Active 0-based filter index into `self.request.filters`.
     pub(super) active_filter: usize,
-    /// Whether the filter dropdown menu is open.
+    /// Whether the filter dropdown popover is open.
     pub(super) filter_menu_open: bool,
+    /// Active sort specification (column, direction, folders-first).
+    pub(super) sort: SortSpec,
+    /// Whether hidden files are shown in this picker session.
+    pub(super) show_hidden: bool,
+    /// Whether the sort options popover is open.
+    pub(super) sort_menu_open: bool,
     /// Whether the path bar is currently in inline-edit mode.
     pub(super) editing_path: bool,
     /// Whether the inline New Folder bar is open.
     pub(super) creating_folder: bool,
     /// Pending overwrite confirmation in Save mode.
     pub(super) overwrite: Option<OverwritePrompt>,
-    pub(super) places: Vec<SidebarItem>,
+    pub(super) quick_places: Vec<SidebarItem>,
+    pub(super) drives: Vec<SidebarItem>,
     pub(super) favorites: Vec<SidebarItem>,
     pub(super) recents: Vec<SidebarItem>,
     pub(super) list_focus: FocusHandle,
@@ -201,10 +211,13 @@ pub(crate) fn open(
 ) -> Option<WindowHandle<PickerView>> {
     bind_keys(cx);
     let title = default_title(&request);
-    let owner_hwnd = request.owner_hwnd;
-    let width = theme::scaled_px(940.);
+    let owner_ref = request
+        .owner_hwnd
+        .filter(|&h| h != 0)
+        .map(WindowRef::from_raw);
+    let width = theme::scaled_px(960.);
     let height = theme::scaled_px(640.);
-    let min_w = theme::scaled_px(680.);
+    let min_w = theme::scaled_px(700.);
     let min_h = theme::scaled_px(460.);
     let bounds = Bounds::centered(None, size(width, height), cx);
 
@@ -232,11 +245,12 @@ pub(crate) fn open(
         move |window, cx| {
             if let Some(child_ref) = window_ref(window) {
                 crate::platform::sys::label_app_window(child_ref);
-                if let Some(owner) = owner_hwnd
-                    && owner != 0
-                {
-                    crate::platform::sys::set_picker_owner(child_ref, WindowRef::from_raw(owner));
-                }
+                crate::platform::sys::present_picker_window(child_ref, owner_ref, true);
+                window.on_next_frame(move |window, _| {
+                    if let Some(live_ref) = window_ref(window) {
+                        crate::platform::sys::present_picker_window(live_ref, owner_ref, false);
+                    }
+                });
             }
             let cb = done_for_window.borrow_mut().take();
             cx.new(|cx| PickerView::new(services, request, persist_last_dir, cb, window, cx))
@@ -245,6 +259,11 @@ pub(crate) fn open(
     match opened {
         Ok(handle) => {
             cx.activate(true);
+            let _ = handle.update(cx, |_, window, _| {
+                if let Some(child_ref) = window_ref(window) {
+                    crate::platform::sys::present_picker_window(child_ref, owner_ref, true);
+                }
+            });
             Some(handle)
         }
         Err(err) => {
@@ -262,6 +281,9 @@ pub(crate) fn open(
 /// Runs a standalone GPUI application hosting a single Arke Picker modal window and returns its
 /// [`PickerReply`] when closed. Used when `--pick-file`, `--pick-folder`, or `--picker-host` runs
 /// without a resident Arke already listening.
+///
+/// Uses lightweight local-only services (skipping remote/SFTP/WebDAV/phone/archive startup) so
+/// standalone dialogs open as fast as possible.
 pub(crate) fn run_standalone(request: PickerRequest) -> PickerReply {
     crate::crashlog::init();
     crate::platform::sys::take_taskbar_identity();
@@ -276,16 +298,11 @@ pub(crate) fn run_standalone(request: PickerRequest) -> PickerReply {
         .with_quit_mode(gpui::QuitMode::Explicit);
     app.run(move |cx: &mut App| {
         crate::platform::sys::sync_ui_settings(cx);
-        let store = SettingsStore::init(crate::settings::default_path(), cx);
-        let remotes = crate::remote_shell::start(&store, cx);
-        let system: Arc<dyn crate::shell::Shell> = Arc::new(crate::platform::SystemShell);
-        let archives = crate::remote_shell::start_archives(Arc::clone(&system), &remotes, cx);
-        let files = arke_remote::RoutingFs::new(Arc::new(arke_core::RealFs), Arc::clone(&remotes));
-        let shell = crate::remote_shell::RemoteShell::new(system, Arc::clone(&remotes));
+        let _store = SettingsStore::init(crate::settings::default_path(), cx);
         let services = Services {
-            fs: Arc::new(files.with_archives(Arc::clone(&archives) as _)),
-            shell: Arc::new(shell.with_archives(archives)),
-            remotes,
+            fs: Arc::new(arke_core::RealFs),
+            shell: Arc::new(crate::platform::SystemShell),
+            remotes: crate::remote_shell::local_only(),
         };
         let done_tx = tx.clone();
         let opened = open(
@@ -410,6 +427,16 @@ impl PickerView {
         subscriptions.push(cx.observe(&media, |_, _, cx| cx.notify()));
 
         let (favorites, recents) = read_sidebar_settings(&request, cx);
+        let sort = if persist_last_dir {
+            load_picker_prefs().to_sort_spec()
+        } else {
+            SortSpec {
+                always_first: true,
+                ..SortSpec::default()
+            }
+        };
+        let show_hidden =
+            request.show_hidden || SettingsStore::global(cx).read(cx).settings.show_hidden;
 
         let mut this = Self {
             request,
@@ -430,10 +457,14 @@ impl PickerView {
             selected: HashSet::new(),
             active_filter,
             filter_menu_open: false,
+            sort,
+            show_hidden,
+            sort_menu_open: false,
             editing_path: false,
             creating_folder: false,
             overwrite: None,
-            places: Vec::new(),
+            quick_places: Vec::new(),
+            drives: Vec::new(),
             favorites,
             recents,
             list_focus,
@@ -468,7 +499,25 @@ impl PickerView {
         cx.spawn(async move |entity, cx| {
             if let Some(places) = places_task.await {
                 let _ = entity.update(cx, |this, cx| {
-                    this.places = places.into_iter().map(place_to_sidebar_item).collect();
+                    let (quick, drives) = split_places(places);
+                    this.quick_places = quick;
+                    this.drives = drives;
+                    // Deduplicate recents against newly arrived quick places / drives so the
+                    // sidebar stays calm and uncluttered.
+                    let known: HashSet<&Path> = this
+                        .favorites
+                        .iter()
+                        .chain(&this.quick_places)
+                        .chain(&this.drives)
+                        .map(|i| i.path.as_path())
+                        .collect();
+                    let deduped: Vec<SidebarItem> = this
+                        .recents
+                        .iter()
+                        .filter(|r| !known.contains(r.path.as_path()))
+                        .cloned()
+                        .collect();
+                    this.recents = deduped;
                     cx.notify();
                 });
             }
@@ -493,9 +542,95 @@ impl PickerView {
         self.overwrite = None;
         self.status_error = None;
         self.filter_menu_open = false;
+        self.sort_menu_open = false;
         self.filter_input
             .update(cx, |input, cx| input.set_text("", cx));
         self.load_dir(dir, kind, cx);
+    }
+
+    /// Clicks a column header or picks a sort column from the Sort menu.
+    /// Clicking the active column flips ascending/descending; picking a new column uses its
+    /// natural direction (A–Z for Name/Type/Extension, newest/largest first for Dates/Size).
+    pub(crate) fn click_sort_column(&mut self, column: SortColumn, cx: &mut Context<Self>) {
+        if self.sort.column == column {
+            self.sort.ascending = !self.sort.ascending;
+        } else {
+            self.sort.column = column;
+            self.sort.ascending = column.starts_ascending();
+        }
+        self.apply_sort(cx);
+    }
+
+    /// Sets sort direction explicitly (Ascending / Descending) from the Sort menu.
+    pub(super) fn set_sort_direction(&mut self, ascending: bool, cx: &mut Context<Self>) {
+        if self.sort.ascending != ascending {
+            self.sort.ascending = ascending;
+            self.apply_sort(cx);
+        }
+    }
+
+    /// Toggles keeping folders grouped above files regardless of sort direction.
+    pub(super) fn toggle_folders_first(&mut self, cx: &mut Context<Self>) {
+        self.sort.always_first = !self.sort.always_first;
+        self.sort.mixed = false;
+        self.apply_sort(cx);
+    }
+
+    /// Toggles showing hidden files in the picker and reloads the current folder.
+    pub(super) fn toggle_show_hidden(&mut self, cx: &mut Context<Self>) {
+        self.show_hidden = !self.show_hidden;
+        self.sort_menu_open = false;
+        let dir = self.current_dir.clone();
+        self.load_dir(dir, PickerNav::Replace, cx);
+    }
+
+    /// Short display label for the currently active sort column.
+    pub(super) const fn sort_label(&self) -> &'static str {
+        match self.sort.column {
+            SortColumn::Name => "Name",
+            SortColumn::Modified => "Modified",
+            SortColumn::Type => "Type",
+            SortColumn::Size => "Size",
+            SortColumn::Created => "Created",
+            SortColumn::Extension => "Extension",
+            SortColumn::Attributes
+            | SortColumn::Dimensions
+            | SortColumn::Length
+            | SortColumn::Bitrate => "Name",
+        }
+    }
+
+    fn apply_sort(&mut self, cx: &mut Context<Self>) {
+        let spec = self.sort;
+        if self.persist_last_dir {
+            let prefs = PickerPrefs::from_sort_spec(spec);
+            let _ = std::thread::Builder::new()
+                .name("picker-prefs".to_owned())
+                .spawn(move || save_picker_prefs(&prefs));
+        }
+        if let Some(sorted) = arke_core::service::resort_at_once(&self.entries, spec) {
+            self.entries = Arc::new(sorted);
+            self.rebuild_visible(cx);
+            cx.notify();
+        } else {
+            let entries = Arc::clone(&self.entries);
+            let generation = self.generation;
+            let task = crate::ask::on_thread("picker-sort", move || {
+                arke_core::service::resort(&entries, spec)
+            });
+            cx.spawn(async move |entity, cx| {
+                if let Some(sorted) = task.await {
+                    let _ = entity.update(cx, |this, cx| {
+                        if this.generation == generation && this.sort == spec {
+                            this.entries = Arc::new(sorted);
+                            this.rebuild_visible(cx);
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .detach();
+        }
     }
 
     fn load_dir(&mut self, dir: PathBuf, kind: PickerNav, cx: &mut Context<Self>) {
@@ -514,13 +649,11 @@ impl PickerView {
         self.cursor = None;
         self.anchor = None;
         self.selected.clear();
-        let show_hidden =
-            self.request.show_hidden || SettingsStore::global(cx).read(cx).settings.show_hidden;
         self.generation = self.dir_service.navigate(
             dir,
             ListOptions {
-                sort: SortSpec::default(),
-                show_hidden,
+                sort: self.sort,
+                show_hidden: self.show_hidden,
                 watch: false,
                 follow_shortcut: true,
             },
@@ -1125,6 +1258,10 @@ impl PickerView {
         self.confirm_save_file(overwrite_confirmed, window, cx);
     }
 
+    pub(crate) const fn sort_spec(&self) -> SortSpec {
+        self.sort
+    }
+
     pub(crate) fn set_filter_query(&mut self, query: &str, cx: &mut Context<Self>) {
         self.filter_input
             .update(cx, |input, cx| input.set_text(query, cx));
@@ -1184,30 +1321,51 @@ fn read_sidebar_settings(
     }
     let mut recents = Vec::new();
     let mut seen_recent: HashSet<PathBuf> = HashSet::new();
-    for path in store.state.get().recent.iter().take(6) {
-        if seen_recent.insert(path.clone()) {
-            recents.push(SidebarItem {
-                label: leaf_label(path),
-                path: path.clone(),
-                icon: Icon::Folder,
-            });
+    for path in &store.state.get().recent {
+        if seen.contains(path) || !seen_recent.insert(path.clone()) {
+            continue;
+        }
+        recents.push(SidebarItem {
+            label: leaf_label(path),
+            path: path.clone(),
+            icon: Icon::Folder,
+        });
+        if recents.len() >= 4 {
+            break;
         }
     }
     (favorites, recents)
 }
 
-fn place_to_sidebar_item(place: Place) -> SidebarItem {
-    let icon = match place.kind {
-        PlaceKind::Drive { remote: true, .. } => Icon::NetDrive,
-        PlaceKind::Drive { remote: false, .. } => Icon::Drive,
-        PlaceKind::Cloud => Icon::Cloud,
-        PlaceKind::Folder(_) | PlaceKind::Wsl | PlaceKind::Phone => Icon::Folder,
-    };
-    SidebarItem {
-        label: place.label,
-        path: place.path,
-        icon,
+fn split_places(places: Vec<Place>) -> (Vec<SidebarItem>, Vec<SidebarItem>) {
+    let mut folders = Vec::new();
+    let mut drives = Vec::new();
+    for place in places {
+        let (icon, is_drive) = match place.kind {
+            PlaceKind::Drive { remote: true, .. } => (Icon::NetDrive, true),
+            PlaceKind::Drive { remote: false, .. } => (Icon::Drive, true),
+            PlaceKind::Cloud => (Icon::Cloud, false),
+            PlaceKind::Folder(KnownFolder::Profile) => (Icon::KfUser, false),
+            PlaceKind::Folder(KnownFolder::Desktop) => (Icon::KfDesktop, false),
+            PlaceKind::Folder(KnownFolder::Downloads) => (Icon::KfDownload, false),
+            PlaceKind::Folder(KnownFolder::Documents) => (Icon::KfDocuments, false),
+            PlaceKind::Folder(KnownFolder::Pictures) => (Icon::KfPictures, false),
+            PlaceKind::Folder(KnownFolder::Music) => (Icon::KfMusic, false),
+            PlaceKind::Folder(KnownFolder::Videos) => (Icon::KfVideos, false),
+            PlaceKind::Wsl | PlaceKind::Phone => (Icon::Folder, true),
+        };
+        let item = SidebarItem {
+            label: place.label,
+            path: place.path,
+            icon,
+        };
+        if is_drive {
+            drives.push(item);
+        } else {
+            folders.push(item);
+        }
     }
+    (folders, drives)
 }
 
 fn leaf_label(path: &Path) -> String {
@@ -1215,6 +1373,75 @@ fn leaf_label(path: &Path) -> String {
         .map(|n| n.to_string_lossy().into_owned())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| path.display().to_string())
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct PickerPrefs {
+    #[serde(default)]
+    column: SortColumn,
+    #[serde(default = "default_true")]
+    ascending: bool,
+    #[serde(default = "default_true")]
+    always_first: bool,
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+impl Default for PickerPrefs {
+    fn default() -> Self {
+        Self {
+            column: SortColumn::Name,
+            ascending: true,
+            always_first: true,
+        }
+    }
+}
+
+impl PickerPrefs {
+    const fn from_sort_spec(spec: SortSpec) -> Self {
+        Self {
+            column: spec.column,
+            ascending: spec.ascending,
+            always_first: spec.always_first,
+        }
+    }
+
+    fn to_sort_spec(&self) -> SortSpec {
+        SortSpec {
+            column: self.column,
+            ascending: self.ascending,
+            always_first: self.always_first,
+            ..SortSpec::default()
+        }
+    }
+}
+
+fn prefs_path() -> Option<PathBuf> {
+    crate::paths::local_dir().map(|dir| dir.join(PICKER_PREFS_FILE))
+}
+
+fn load_picker_prefs() -> PickerPrefs {
+    let Some(path) = prefs_path() else {
+        return PickerPrefs::default();
+    };
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+fn save_picker_prefs(prefs: &PickerPrefs) {
+    let Some(path) = prefs_path() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(prefs) {
+        let _ = std::fs::write(path, json);
+    }
 }
 
 fn resolve_initial_dir(request: &PickerRequest, persist_last_dir: bool) -> PathBuf {
