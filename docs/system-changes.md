@@ -113,6 +113,26 @@ setting on. KDE Plasma's Meta+E is a shortcut of Dolphin itself and keeps openin
 open Arke: System Settings › Keyboard › Shortcuts, find Dolphin and remove Meta+E from it, then
 Add New › Application, choose Arke, and give it Meta+E.
 
+## Arke Picker and Windows file dialogs (opt-in)
+
+Using Arke Picker via `--pick-file`, `--pick-folder`, or the Integration API saves only the last
+visited folder per caller key to `%LOCALAPPDATA%\Arke\picker-last-dirs.json`.
+
+Opting in to the experimental Windows 11 Common Item Dialog replacement (`arke --dialog-enable`)
+registers `arke_dialog_shim.dll` **only for your Windows account** under:
+
+- `HKEY_CURRENT_USER\Software\Classes\CLSID\{DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7}\InprocServer32` (`CLSID_FileOpenDialog`)
+- `HKEY_CURRENT_USER\Software\Classes\CLSID\{C0B4E2F3-BA21-4773-8DBA-335EC946EB8B}\InprocServer32` (`CLSID_FileSaveDialog`)
+
+It never touches `HKEY_LOCAL_MACHINE`, never modifies Windows system files, and writes its rotating
+diagnostic log to `%LOCALAPPDATA%\Arke\dialog-shim.log`. Any error, missing `arke.exe`, kill switch
+(`ARKE_NATIVE_DIALOG=1`, `%LOCALAPPDATA%\Arke\dialog-shim.disabled`, or holding `Shift`), or
+unsupported dialog feature transparently falls back to Windows' own `%SystemRoot%\System32\comdlg32.dll`.
+
+**Undoing it.** Run `arke --dialog-disable` (also run automatically by `arke --restore-explorer` and
+`arke --uninstall`), or delete those two `HKCU` CLSID keys in Registry Editor. See
+[Arke Picker & Dialog Shim](picker.md) for the full risk/recovery guide.
+
 ## Network access
 
 Arke goes online only to check GitHub for a new version (about once an hour, can be turned off in

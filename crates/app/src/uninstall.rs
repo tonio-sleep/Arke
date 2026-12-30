@@ -585,6 +585,9 @@ fn run_step(step: &Step, exe: &Path) -> Outcome {
             }
         }
         Step::RestoreFolderHandler { settings } => {
+            if let Err(err) = crate::platform::sys::dialog_shim_disable() {
+                log::warn!("uninstall: failed to unregister dialog shim: {err}");
+            }
             if let Err(err) = crate::platform::windows::folder_handler::restore_folder_handler() {
                 return Outcome::Failed(err.to_string());
             }

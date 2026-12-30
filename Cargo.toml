@@ -5,9 +5,11 @@ members = [
     "crates/formats",
     "crates/app",
     "crates/channel",
+    "crates/dialog-shim",
     "crates/indexd",
     "crates/lang",
     "crates/notes",
+    "crates/picker-proto",
     "crates/platform",
     "crates/remote",
     "crates/ui",
@@ -54,6 +56,7 @@ arke-formats = { path = "crates/formats" }
 arke-indexd = { path = "crates/indexd" }
 arke-lang = { path = "crates/lang" }
 arke-notes = { path = "crates/notes" }
+arke-picker-proto = { path = "crates/picker-proto" }
 arke-platform = { path = "crates/platform" }
 arke-remote = { path = "crates/remote" }
 arke-ui = { path = "crates/ui" }

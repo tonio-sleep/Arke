@@ -128,6 +128,8 @@ pub(crate) enum Request {
         /// Where the caret goes, in UTF-16 units; `None` for the end
         caret: Option<usize>,
     },
+    /// Open the Arke Picker modal window and return the chosen paths or cancel state.
+    Pick(Box<arke_core::dialog_shim::PickerRequest>),
     /// Tests only, and only with `ARKE_TEST_COMMANDS` set: every window draws again from nothing
     /// (`fresh_redraw.rs`). Not in `docs/integration.md`.
     FreshRedraw,
@@ -272,12 +274,98 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Request, ApiError> {
         },
         "search" => parse_search(object),
         "rename_text" => parse_rename_text(object),
+        "pick" => parse_pick(object),
         "fresh_redraw" if crate::fresh_redraw::enabled() => Ok(Request::FreshRedraw),
         other => Err(ApiError::new(
             ErrorCode::UnknownCommand,
             format!("unknown cmd \"{other}\""),
         )),
     }
+}
+
+fn parse_pick(object: &Map<String, Value>) -> Result<Request, ApiError> {
+    use arke_core::dialog_shim::{PickerFilter, PickerMode, PickerRequest};
+    if let Some(nested) = object.get("request") {
+        let req: PickerRequest = serde_json::from_value(nested.clone())
+            .map_err(|err| bad(format!("\"request\" is not a valid picker request: {err}")))?;
+        return Ok(Request::Pick(Box::new(req)));
+    }
+    let mut req = PickerRequest::default();
+    if let Some(mode) = object.get("mode") {
+        let Value::String(s) = mode else {
+            return Err(bad("\"mode\" is not a string"));
+        };
+        req.mode = match s.as_str() {
+            "open_file" | "file" | "open" => PickerMode::OpenFile,
+            "open_folder" | "folder" | "dir" => PickerMode::OpenFolder,
+            "save_file" | "save" => {
+                req.file_must_exist = false;
+                PickerMode::SaveFile
+            }
+            other => {
+                return Err(bad(format!(
+                    "unknown picker mode \"{other}\" (expected open_file, open_folder, or save_file)"
+                )));
+            }
+        };
+    }
+    if let Some(title) = object.get("title") {
+        let Value::String(s) = title else {
+            return Err(bad("\"title\" is not a string"));
+        };
+        req.title = Some(s.clone());
+    }
+    if let Some(start) = object.get("start").or_else(|| object.get("start_dir")) {
+        let Value::String(s) = start else {
+            return Err(bad("\"start\" is not a string"));
+        };
+        if !s.trim().is_empty() {
+            req.start_dir = Some(PathBuf::from(s));
+        }
+    }
+    if let Some(multiple) = object.get("multiple") {
+        let Value::Bool(b) = multiple else {
+            return Err(bad("\"multiple\" is not true or false"));
+        };
+        req.multiple = *b;
+    }
+    if let Some(default_name) = object.get("default_name") {
+        let Value::String(s) = default_name else {
+            return Err(bad("\"default_name\" is not a string"));
+        };
+        req.default_name = Some(s.clone());
+    }
+    if let Some(default_ext) = object
+        .get("default_extension")
+        .or_else(|| object.get("default_ext"))
+    {
+        let Value::String(s) = default_ext else {
+            return Err(bad("\"default_ext\" is not a string"));
+        };
+        req.default_extension = Some(s.clone());
+    }
+    if let Some(filters) = object.get("filters") {
+        let Value::Array(items) = filters else {
+            return Err(bad("\"filters\" is not an array"));
+        };
+        for item in items {
+            match item {
+                Value::String(raw) => {
+                    let Some(parsed) = PickerFilter::parse_cli(raw) else {
+                        return Err(bad(format!("invalid filter \"{raw}\"")));
+                    };
+                    req.filters.push(parsed);
+                }
+                Value::Object(_) => {
+                    let parsed: PickerFilter = serde_json::from_value(item.clone())
+                        .map_err(|err| bad(format!("invalid filter object: {err}")))?;
+                    req.filters.push(parsed);
+                }
+                _ => return Err(bad("\"filters\" entries must be strings or filter objects")),
+            }
+        }
+    }
+    Ok(Request::Pick(Box::new(req)))
 }
 
 fn parse_search(object: &Map<String, Value>) -> Result<Request, ApiError> {
@@ -430,6 +518,7 @@ pub(crate) fn encode_request(request: &Request) -> String {
         Request::RenameText { text, caret } => {
             json!({ "v": VERSION, "cmd": "rename_text", "text": text, "caret": caret })
         }
+        Request::Pick(pick) => json!({ "v": VERSION, "cmd": "pick", "request": pick }),
         Request::FreshRedraw => json!({ "v": VERSION, "cmd": "fresh_redraw" }),
     };
     value.to_string()
@@ -447,6 +536,17 @@ pub(crate) fn absolute(mut request: Request) -> Request {
         && let Ok(full) = std::path::absolute(&*path)
     {
         *path = full;
+    }
+    if let Request::Pick(pick) = &mut request {
+        for slot in [&mut pick.start_dir, &mut pick.default_dir] {
+            if let Some(path) = slot
+                && !path.is_absolute()
+                && !off_disk(path)
+                && let Ok(full) = std::path::absolute(&*path)
+            {
+                *path = full;
+            }
+        }
     }
     request
 }
@@ -603,8 +703,32 @@ pub(crate) enum Action {
         text: String,
         caret: usize,
     },
+    /// [`Request::Pick`]: opens an Arke Picker modal window and sends its reply back on `reply_id`.
+    Pick {
+        request: Box<arke_core::dialog_shim::PickerRequest>,
+        reply_id: u64,
+    },
     /// [`Request::FreshRedraw`]
     FreshRedraw,
+}
+
+static PICK_WAITERS: std::sync::LazyLock<
+    Mutex<BTreeMap<u64, flume::Sender<arke_core::dialog_shim::PickerReply>>>,
+> = std::sync::LazyLock::new(Mutex::default);
+static NEXT_PICK_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn register_pick_waiter() -> (u64, flume::Receiver<arke_core::dialog_shim::PickerReply>) {
+    let id = NEXT_PICK_ID.fetch_add(1, Ordering::Relaxed);
+    let (tx, rx) = flume::bounded(1);
+    PICK_WAITERS.lock().insert(id, tx);
+    (id, rx)
+}
+
+/// Removes and returns the reply channel for a queued [`Action::Pick`].
+pub(crate) fn take_pick_waiter(
+    id: u64,
+) -> Option<flume::Sender<arke_core::dialog_shim::PickerReply>> {
+    PICK_WAITERS.lock().remove(&id)
 }
 
 /// What a path is, as far as could be told in time.
@@ -693,6 +817,21 @@ fn respond(
         Request::State { selection } => Ok((state_json(&env.snapshot(), selection), None)),
         Request::Commands => Ok((commands_json(), None)),
         Request::FreshRedraw => Ok((ok_json(), Some(Action::FreshRedraw))),
+        Request::Pick(request) => {
+            if matches!(target, Target::Window(_)) {
+                return Err(ApiError::new(
+                    ErrorCode::Unavailable,
+                    "pick is not answered over WM_COPYDATA, use arke.exe --api or its pipe",
+                ));
+            }
+            Ok((
+                ok_json(),
+                Some(Action::Pick {
+                    request,
+                    reply_id: 0,
+                }),
+            ))
+        }
         Request::Search(search) => {
             // A `WM_COPYDATA` is answered in the window procedure, on the UI thread, which a
             // query must never hold: only the pipe (`arke.exe --api`) searches.
@@ -965,10 +1104,29 @@ impl Env for NotRunning {
 /// Answers a request from either channel and queues its work for the UI thread.
 pub(crate) fn serve(request: &[u8], target: Target, queue: &flume::Sender<Action>) -> Vec<u8> {
     let answer = answer(request, target, &Live);
-    if let Some(action) = answer.action
-        && queue.send(action).is_err()
-    {
-        return error_reply(&ApiError::new(ErrorCode::Unavailable, "Arke is quitting"));
+    if let Some(action) = answer.action {
+        if let Action::Pick { request, .. } = action {
+            let (reply_id, rx) = register_pick_waiter();
+            if queue.send(Action::Pick { request, reply_id }).is_err() {
+                let _ = take_pick_waiter(reply_id);
+                return error_reply(&ApiError::new(ErrorCode::Unavailable, "Arke is quitting"));
+            }
+            return match rx.recv() {
+                Ok(reply) => reply_bytes(&json!({
+                    "v": VERSION,
+                    "ok": reply.ok,
+                    "result": reply,
+                })),
+                Err(_) => reply_bytes(&json!({
+                    "v": VERSION,
+                    "ok": false,
+                    "result": arke_core::dialog_shim::PickerReply::cancelled(),
+                })),
+            };
+        }
+        if queue.send(action).is_err() {
+            return error_reply(&ApiError::new(ErrorCode::Unavailable, "Arke is quitting"));
+        }
     }
     answer.reply
 }

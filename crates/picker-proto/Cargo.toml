@@ -1,0 +1,19 @@
+[package]
+name = "arke-picker-proto"
+description = "Shared wire protocol, filter matching, and Windows Common Item Dialog shim constants for Arke Picker"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

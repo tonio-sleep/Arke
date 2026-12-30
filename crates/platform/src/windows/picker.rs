@@ -39,8 +39,9 @@ use crate::types::WindowRef;
 use crate::windows::fileops::Com;
 use arke_core::wide;
 
-/// Starts arke.exe as a one-shot file dialog: no window of its own, no tray, no settings.
-pub const PICK_ARG: &str = "--pick-file";
+/// Starts `arke.exe` as a one-shot native Windows `IFileOpenDialog` host: no Arke window, no
+/// tray, no settings. Separate from the user-facing `--pick-file` Arke Picker CLI.
+pub const PICK_ARG: &str = "--native-pick-dialog";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -162,6 +163,7 @@ pub fn pick(
     .map_err(PlatformError::Encode)?;
     let mut child = Command::new(crate::paths::own_exe()?)
         .arg(PICK_ARG)
+        .env(arke_core::dialog_shim::KILL_SWITCH_ENV, "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

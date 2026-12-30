@@ -397,6 +397,7 @@ dependencies = [
  "aho-corasick",
  "arke-channel",
  "arke-formats",
+ "arke-picker-proto",
  "crc32fast",
  "flate2",
  "hashbrown 0.16.1",
@@ -426,6 +427,17 @@ dependencies = [
  "thiserror 2.0.21",
  "windows 0.62.2",
  "zip",
+]
+
+[[package]]
+name = "arke-dialog-shim"
+version = "0.15.2"
+dependencies = [
+ "arke-picker-proto",
+ "parking_lot",
+ "serde_json",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
 ]
 
 [[package]]
@@ -462,6 +474,14 @@ version = "0.0.0"
 [[package]]
 name = "arke-notes"
 version = "0.0.0"
+
+[[package]]
+name = "arke-picker-proto"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "arke-platform"

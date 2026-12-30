@@ -14,6 +14,7 @@ pub mod bitlocker;
 pub mod cloud;
 pub mod devnotify;
 pub mod diagnostics;
+pub mod dialog_shim;
 pub mod disk_seeks;
 pub mod dll;
 pub mod dragimage;

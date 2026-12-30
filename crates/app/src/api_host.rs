@@ -88,6 +88,20 @@ fn apply_api(cx: &mut App, services: &Services, action: api::Action) {
                 });
             }
         }
+        api::Action::Pick { request, reply_id } => {
+            let Some(reply_tx) = api::take_pick_waiter(reply_id) else {
+                return;
+            };
+            let _ = crate::picker::open(
+                services.clone(),
+                *request,
+                true,
+                move |reply| {
+                    let _ = reply_tx.send(reply);
+                },
+                cx,
+            );
+        }
         api::Action::Run { target, id } => {
             let Some(command) = commands::find(id) else {
                 return;
@@ -114,7 +128,8 @@ fn apply_api(cx: &mut App, services: &Services, action: api::Action) {
 }
 
 /// `arke.exe --api <json>`: asks the resident Arke and prints its reply. With no Arke running,
-/// `state` and `commands` are answered here; `open` and `run` start one in the background first.
+/// `state` and `commands` are answered here; `open`, `run`, and `pick` start one in the background
+/// first.
 pub(crate) fn run_api_cli(json: &str) -> std::process::ExitCode {
     // A GUI program has no console of its own: write to the one it was started from.
     bench_index::console::attach();
@@ -124,14 +139,22 @@ pub(crate) fn run_api_cli(json: &str) -> std::process::ExitCode {
 
 /// How long `arke.exe --api` waits for an Arke it started to answer.
 const API_START_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long an interactive `pick` API request waits for the user to choose or cancel.
+const PICK_API_TIMEOUT: Duration = Duration::from_secs(3600);
 
 fn api_cli_reply(json: &str) -> Vec<u8> {
     let request = match api::parse(json.as_bytes()) {
         Ok(request) => request,
         Err(error) => return api::error_reply(&error),
     };
+    let is_pick = matches!(request, api::Request::Pick(_));
+    let timeout = if is_pick {
+        PICK_API_TIMEOUT
+    } else {
+        instance::CLIENT_TIMEOUT
+    };
     let message = api::encode_request(&api::absolute(request));
-    match instance::ask(&message, instance::CLIENT_TIMEOUT) {
+    match instance::ask(&message, timeout) {
         instance::Asked::Replied(reply) => return reply,
         instance::Asked::Failed => return api_unavailable(),
         instance::Asked::NoServer => {}
@@ -144,9 +167,14 @@ fn api_cli_reply(json: &str) -> Vec<u8> {
     if !start_background_arke() {
         return api_unavailable();
     }
+    let retry_timeout = if is_pick {
+        PICK_API_TIMEOUT
+    } else {
+        Duration::from_secs(10)
+    };
     let deadline = Instant::now() + API_START_TIMEOUT;
     while Instant::now() < deadline {
-        match instance::ask(&message, Duration::from_secs(10)) {
+        match instance::ask(&message, retry_timeout) {
             instance::Asked::Replied(reply) => return reply,
             instance::Asked::Failed => return api_unavailable(),
             instance::Asked::NoServer => std::thread::sleep(Duration::from_millis(100)),

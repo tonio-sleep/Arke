@@ -200,7 +200,7 @@ fn client_sid(pipe: &Pipe) -> Option<String> {
 /// opened), or the reply to an API request.
 pub(crate) fn serve<R: Into<Reply>>(
     listener: Listener,
-    handler: impl Fn(Request) -> R + Send + 'static,
+    handler: impl Fn(Request) -> R + Send + Sync + 'static,
 ) {
     let own = listener.sid.clone();
     serve_for(listener, own, handler);
@@ -210,8 +210,10 @@ pub(crate) fn serve<R: Into<Reply>>(
 fn serve_for<R: Into<Reply>>(
     listener: Listener,
     allowed: String,
-    handler: impl Fn(Request) -> R + Send + 'static,
+    handler: impl Fn(Request) -> R + Send + Sync + 'static,
 ) {
+    let allowed = std::sync::Arc::new(allowed);
+    let handler = std::sync::Arc::new(handler);
     let spawned = std::thread::Builder::new()
         .name("arke-instance".into())
         .spawn(move || {
@@ -250,16 +252,26 @@ fn serve_for<R: Into<Reply>>(
                     log::error!("cannot create next pipe instance, stopping resident service");
                     return;
                 };
-                handle_connection(&current, &allowed, &handler);
-                // Logged only: the next connection goes to the next instance either way, and this
-                // one is closed below.
-                // SAFETY: current.0 is a valid, connected pipe HANDLE.
-                if let Err(err) = unsafe { FlushFileBuffers(*current.0) } {
-                    log::debug!("resident pipe flush failed: {err}");
-                }
-                // SAFETY: current.0 is a valid, connected pipe HANDLE.
-                if let Err(err) = unsafe { DisconnectNamedPipe(*current.0) } {
-                    log::debug!("resident pipe disconnect failed: {err}");
+                let conn = current;
+                let allowed_c = std::sync::Arc::clone(&allowed);
+                let handler_c = std::sync::Arc::clone(&handler);
+                let worker = std::thread::Builder::new()
+                    .name("arke-pipe-conn".into())
+                    .spawn(move || {
+                        handle_connection(&conn, &allowed_c, &*handler_c);
+                        // Logged only: the next connection goes to the next instance either way,
+                        // and this one is closed when `conn` drops.
+                        // SAFETY: conn.0 is a valid, connected pipe HANDLE.
+                        if let Err(err) = unsafe { FlushFileBuffers(*conn.0) } {
+                            log::debug!("resident pipe flush failed: {err}");
+                        }
+                        // SAFETY: conn.0 is a valid, connected pipe HANDLE.
+                        if let Err(err) = unsafe { DisconnectNamedPipe(*conn.0) } {
+                            log::debug!("resident pipe disconnect failed: {err}");
+                        }
+                    });
+                if let Err(err) = worker {
+                    log::warn!("cannot spawn pipe worker: {err}");
                 }
                 current = next;
             }

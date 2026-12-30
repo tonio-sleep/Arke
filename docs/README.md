@@ -14,6 +14,7 @@ Start with the [README](../README.md); these pages go into more detail.
 | [What Arke won't do](what-arke-wont-do.md) | Requests that are settled, why, and what to use instead |
 | [The NTFS change journal](change-journal.md) | How whole-computer search keeps up with changes, and when it can't |
 | [Integration API](integration.md) | How launchers and scripts read what Arke shows and ask it to open folders |
+| [Arke Picker & Dialog Shim](picker.md) | Keyboard-first file/folder picker CLI/API, AutoHotkey bridge, and reversible HKCU Windows dialog shim |
 
 ## Reporting and helping
 

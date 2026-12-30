@@ -1,0 +1,305 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
+//! End-to-end GPUI tests for the Arke Picker modal window and the `"cmd": "pick"` integration API.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use arke_core::dialog_shim::{PickerFilter, PickerMode, PickerReply, PickerRequest};
+use serde_json::Value;
+
+use super::*;
+use crate::api::{self, Action, Probe, Snapshot, Target};
+use crate::picker::{
+    PickerCancel, PickerConfirm, PickerEnter, PickerMoveDown, PickerSelectAll, PickerView,
+};
+
+fn picker_fs() -> Arc<FakeFs> {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\work",
+        vec![
+            dir("sub"),
+            file("alpha.txt", 10),
+            file("beta.txt", 20),
+            file("notes.md", 30),
+            file("photo.png", 40),
+        ],
+    );
+    fs.insert_dir(r"C:\work\sub", vec![file("deep.txt", 5)]);
+    fs.insert_dir(r"C:\empty", vec![]);
+    fs
+}
+
+fn setup_picker<'a>(
+    cx: &'a mut TestAppContext,
+    fs: Arc<FakeFs>,
+    request: PickerRequest,
+) -> (
+    Entity<PickerView>,
+    Rc<RefCell<Option<PickerReply>>>,
+    &'a mut VisualTestContext,
+) {
+    arke_core::fs::mark_ui_thread();
+    rust_i18n::set_locale("en");
+    crate::text_input::set_edit_labels(crate::cli::edit_label);
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        crate::picker::bind_keys(cx);
+    });
+    let reply_slot: Rc<RefCell<Option<PickerReply>>> = Rc::new(RefCell::new(None));
+    let capture = Rc::clone(&reply_slot);
+    let services = Services {
+        fs,
+        shell: Arc::new(FakeShell::default()),
+        remotes: crate::remote_shell::test_remotes(),
+    };
+    let (view, vcx) = cx.add_window_view(move |window, cx| {
+        PickerView::new(
+            services,
+            request,
+            false,
+            Some(Box::new(move |reply| {
+                *capture.borrow_mut() = Some(reply);
+            })),
+            window,
+            cx,
+        )
+    });
+    wait(vcx, "picker listing loaded", |cx| {
+        !view.read_with(cx, |this, _| this.is_loading())
+    });
+    (view, reply_slot, vcx)
+}
+
+#[gpui::test]
+fn open_file_filters_and_confirms_selection(cx: &mut TestAppContext) {
+    let req = PickerRequest {
+        mode: PickerMode::OpenFile,
+        start_dir: Some(PathBuf::from(r"C:\work")),
+        filters: vec![
+            PickerFilter::from_pair("Documents", "*.md;*.txt"),
+            PickerFilter::from_pair("All files", "*.*"),
+        ],
+        ..PickerRequest::default()
+    };
+    let (view, reply_slot, vcx) = setup_picker(cx, picker_fs(), req);
+
+    let names = view.read_with(vcx, |this, _| this.visible_names());
+    assert!(names.contains(&"sub".to_owned()), "folders stay visible");
+    assert!(names.contains(&"alpha.txt".to_owned()));
+    assert!(names.contains(&"notes.md".to_owned()));
+    assert!(
+        !names.contains(&"photo.png".to_owned()),
+        "non-matching files are filtered out: {names:?}"
+    );
+
+    // Folders sort first (index 0 = "sub"), so move down to "alpha.txt" and press Enter.
+    vcx.dispatch_action(PickerMoveDown);
+    vcx.dispatch_action(PickerEnter);
+    vcx.run_until_parked();
+
+    let reply = reply_slot
+        .borrow()
+        .clone()
+        .expect("confirm produces a PickerReply");
+    assert!(reply.ok);
+    assert!(!reply.cancelled);
+    assert_eq!(reply.filter_index, 1);
+    assert_eq!(reply.paths, vec![Path::new(r"C:\work").join("alpha.txt")]);
+}
+
+#[gpui::test]
+fn open_folder_cancel_and_confirm(cx: &mut TestAppContext) {
+    // 1. Cancel with Esc returns cancelled reply.
+    let req = PickerRequest {
+        mode: PickerMode::OpenFolder,
+        start_dir: Some(PathBuf::from(r"C:\work")),
+        ..PickerRequest::default()
+    };
+    let (_view, reply_slot, vcx) = setup_picker(cx, picker_fs(), req);
+
+    vcx.dispatch_action(PickerCancel);
+    vcx.run_until_parked();
+
+    let reply = reply_slot
+        .borrow()
+        .clone()
+        .expect("cancel produces a PickerReply");
+    assert!(!reply.ok);
+    assert!(reply.cancelled);
+    assert!(reply.paths.is_empty());
+
+    // 2. Confirm in an empty folder picks the current folder itself.
+    let req2 = PickerRequest {
+        mode: PickerMode::OpenFolder,
+        start_dir: Some(PathBuf::from(r"C:\empty")),
+        ..PickerRequest::default()
+    };
+    let (_view2, reply_slot2, vcx2) = setup_picker(cx, picker_fs(), req2);
+
+    vcx2.dispatch_action(PickerConfirm);
+    vcx2.run_until_parked();
+
+    let reply2 = reply_slot2
+        .borrow()
+        .clone()
+        .expect("confirm produces a PickerReply");
+    assert!(reply2.ok);
+    assert_eq!(reply2.paths, vec![PathBuf::from(r"C:\empty")]);
+}
+
+#[gpui::test]
+fn multiselect_select_all_returns_all_matching_files(cx: &mut TestAppContext) {
+    let req = PickerRequest {
+        mode: PickerMode::OpenFile,
+        start_dir: Some(PathBuf::from(r"C:\work")),
+        multiple: true,
+        filters: vec![PickerFilter::from_pair("Text", "*.txt")],
+        ..PickerRequest::default()
+    };
+    let (_view, reply_slot, vcx) = setup_picker(cx, picker_fs(), req);
+
+    vcx.dispatch_action(PickerSelectAll);
+    vcx.dispatch_action(PickerConfirm);
+    vcx.run_until_parked();
+
+    let reply = reply_slot
+        .borrow()
+        .clone()
+        .expect("multi-select confirm produces reply");
+    assert!(reply.ok);
+    assert_eq!(
+        reply.paths,
+        vec![
+            Path::new(r"C:\work").join("alpha.txt"),
+            Path::new(r"C:\work").join("beta.txt"),
+        ]
+    );
+}
+
+#[gpui::test]
+fn save_mode_appends_extension_and_prompts_before_overwrite(cx: &mut TestAppContext) {
+    // 1. Non-existent filename appends active filter extension automatically.
+    let req = PickerRequest {
+        mode: PickerMode::SaveFile,
+        start_dir: Some(PathBuf::from(r"C:\work")),
+        default_name: Some("report".to_owned()),
+        default_extension: Some("md".to_owned()),
+        filters: vec![PickerFilter::from_pair("Markdown", "*.md")],
+        ..PickerRequest::default()
+    };
+    let (view, reply_slot, vcx) = setup_picker(cx, picker_fs(), req);
+
+    view.update_in(vcx, |this, window, cx| {
+        this.submit_save_confirmation(false, window, cx);
+    });
+    vcx.run_until_parked();
+
+    let reply = reply_slot
+        .borrow()
+        .clone()
+        .expect("save returns appended path");
+    assert!(reply.ok);
+    assert_eq!(reply.paths, vec![Path::new(r"C:\work").join("report.md")]);
+
+    // 2. Existing filename triggers inline overwrite confirmation first.
+    let req2 = PickerRequest {
+        mode: PickerMode::SaveFile,
+        start_dir: Some(PathBuf::from(r"C:\work")),
+        default_name: Some("notes".to_owned()),
+        default_extension: Some("md".to_owned()),
+        overwrite_prompt: true,
+        filters: vec![PickerFilter::from_pair("Markdown", "*.md")],
+        ..PickerRequest::default()
+    };
+    let (view2, reply_slot2, vcx2) = setup_picker(cx, picker_fs(), req2);
+
+    view2.update_in(vcx2, |this, window, cx| {
+        this.submit_save_confirmation(false, window, cx);
+    });
+    vcx2.run_until_parked();
+
+    assert!(
+        reply_slot2.borrow().is_none(),
+        "must not complete before overwrite is confirmed"
+    );
+    assert_eq!(
+        view2
+            .read_with(vcx2, |this, _| this.overwrite_name())
+            .as_deref(),
+        Some("notes.md")
+    );
+
+    view2.update_in(vcx2, |this, window, cx| {
+        this.submit_save_confirmation(true, window, cx);
+    });
+    vcx2.run_until_parked();
+
+    let reply2 = reply_slot2
+        .borrow()
+        .clone()
+        .expect("confirmed overwrite completes save");
+    assert!(reply2.ok);
+    assert_eq!(reply2.paths, vec![Path::new(r"C:\work").join("notes.md")]);
+}
+
+#[gpui::test]
+fn live_filter_narrows_visible_entries(cx: &mut TestAppContext) {
+    let req = PickerRequest {
+        mode: PickerMode::OpenFile,
+        start_dir: Some(PathBuf::from(r"C:\work")),
+        ..PickerRequest::default()
+    };
+    let (view, _reply_slot, vcx) = setup_picker(cx, picker_fs(), req);
+
+    view.update(vcx, |this, cx| this.set_filter_query("not", cx));
+    vcx.run_until_parked();
+
+    assert_eq!(
+        view.read_with(vcx, |this, _| this.visible_names()),
+        vec!["notes.md".to_owned()]
+    );
+}
+
+struct DummyApiEnv;
+
+impl api::Env for DummyApiEnv {
+    fn snapshot(&self) -> Snapshot {
+        Snapshot::default()
+    }
+
+    fn probe(&self, _: &Path) -> Probe {
+        Probe::Missing
+    }
+
+    fn search(&self, _: &api::Search) -> Result<api::Found, api::ApiError> {
+        Err(api::ApiError::new(api::ErrorCode::Unavailable, "no index"))
+    }
+}
+
+#[test]
+fn integration_api_pick_parses_and_rejects_wm_copydata() {
+    let req_json = br#"{"v":1,"cmd":"pick","mode":"folder","start":"C:\\work","multiple":true,"filters":["Docs|*.md;*.txt"]}"#;
+
+    // WM_COPYDATA (Target::Window) must be rejected without blocking the UI thread.
+    let copydata = api::answer(req_json, Target::Window(42), &DummyApiEnv);
+    let reply: Value = serde_json::from_slice(&copydata.reply).unwrap();
+    assert_eq!(reply["error"]["code"], "unavailable");
+    assert!(copydata.action.is_none());
+
+    // Pipe / `--api` (Target::LastUsed) produces Action::Pick with parsed fields.
+    let pipe = api::answer(req_json, Target::LastUsed, &DummyApiEnv);
+    match pipe.action {
+        Some(Action::Pick { request, .. }) => {
+            assert_eq!(request.mode, PickerMode::OpenFolder);
+            assert_eq!(request.start_dir, Some(PathBuf::from(r"C:\work")));
+            assert!(request.multiple);
+            assert_eq!(request.filters.len(), 1);
+            assert_eq!(request.filters[0].name, "Docs");
+        }
+        other => panic!("expected Action::Pick, got {other:?}"),
+    }
+}

@@ -102,8 +102,10 @@ If Arke is useful to you, a ⭐ on GitHub helps other people find it.
 - **Files**: jobs you can pause one by one, undo and redo, and batch rename.
 - **Places**: network shares that fail fast when offline and take many small files at once, OneDrive
   status, phones, SFTP, WebDAV and FTP (experimental), and zip, 7z, tar and RAR archives.
-- **Windows**: optionally opens folders instead of File Explorer, and scripts and launchers can talk to
-  it ([integration](docs/integration.md)).
+- **Windows**: optionally opens folders instead of File Explorer, scripts and launchers can talk to
+  it ([integration](docs/integration.md)), and **Arke Picker** provides a keyboard-first Open/Save/Folder
+  picker via CLI/API plus an opt-in, reversible per-user (`HKCU`) Windows 11 Common Item Dialog shim
+  with transparent native fallback ([Arke Picker & Dialog Shim](docs/picker.md)).
 - **Keyboard and screen readers**: everything can be reached from the keyboard, every shortcut can be
   changed ([keyboard guide](docs/keyboard.md)), and it works with screen readers (checked with NVDA).
 

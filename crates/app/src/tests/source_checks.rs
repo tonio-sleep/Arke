@@ -1060,6 +1060,14 @@ fn every_place_that_takes_a_drop_is_listed() {
 /// `path NAME`; a key covers every static of that name in the file.
 const SHARED_STATE: &[(&str, &str)] = &[
     (
+        "api.rs NEXT_PICK_ID",
+        "monotonic id for pending integration API pick requests; never drawn",
+    ),
+    (
+        "api.rs PICK_WAITERS",
+        "oneshot reply channels for blocking integration API pick requests; never drawn",
+    ),
+    (
         "api.rs WINDOWS",
         "what the integration API reports of each window; never drawn",
     ),
@@ -2933,6 +2941,11 @@ const LIST_PARTS: &[(&str, &[Listed])] = &[
             ),
             ("explorer/preview/pdf_pane.rs", 1, "a document's pages"),
             ("net_dialog.rs", 1, "a dropdown's options"),
+            (
+                "picker/view.rs",
+                1,
+                "the standalone modal Arke Picker's filtered candidate list",
+            ),
             (
                 "workspace/settings_panel/rows.rs",
                 1,

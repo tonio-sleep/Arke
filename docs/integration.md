@@ -77,6 +77,7 @@ ignored.
 | `commands` | none | Lists the ids and names `run` takes, so tools don't have to hard-code them |
 | `search` | `query` (required), `limit` (default `50`, at most `1000`), `path` (a folder, optional), `kind` (`"file"` or `"folder"`, optional), `scope` (optional) | Searches the whole computer's index, as the This PC search does, or everything below the folder `path`, as its Subfolders search does, and replies with the best matches |
 | `rename_text` | `text` (required), `caret` (default: the end) | Replaces the text in the rename box open in the window's active pane; renames nothing by itself |
+| `pick` | `mode` (`"open_file"`, `"open_folder"`, `"save_file"`), `start`, `title`, `multiple`, `filters`, `default_name`, `default_ext` (or a nested `request` object) | Opens the modal [Arke Picker](picker.md) and replies with the chosen `paths`, `folder`, `filter_index`, or `cancelled: true` (pipe / `--api` only, not `WM_COPYDATA`) |
 
 `search` details:
 

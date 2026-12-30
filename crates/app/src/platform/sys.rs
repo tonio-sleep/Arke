@@ -526,3 +526,131 @@ pub(crate) use super::port::sys::{
 pub(crate) use super::windows::dragimage::{
     has_thumbnail_handler, registered_default_icon, registered_type_name, runs_with_dropped_files,
 };
+
+/// Parents the modal Arke Picker window to the calling host app window on Windows.
+pub(crate) fn set_picker_owner(child: crate::shell::WindowRef, owner: crate::shell::WindowRef) {
+    #[cfg(windows)]
+    arke_platform::windows::dialog_shim::set_window_owner(child, owner);
+    #[cfg(not(windows))]
+    let _ = (child, owner);
+}
+
+/// Enables the per-user HKCU Windows Common Item Dialog COM shim (`--dialog-enable`).
+pub(crate) fn dialog_shim_enable(override_dll: Option<&std::path::Path>) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        let status = arke_platform::windows::dialog_shim::enable(override_dll)?;
+        Ok(format_dialog_shim_status(&status, false))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = override_dll;
+        Err("Windows Common Item Dialog COM registration is only available on Windows".to_owned())
+    }
+}
+
+/// Disables the per-user HKCU Windows Common Item Dialog COM shim (`--dialog-disable`).
+pub(crate) fn dialog_shim_disable() -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        arke_platform::windows::dialog_shim::disable()
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(false)
+    }
+}
+
+/// Reports the current status of the Windows Common Item Dialog COM shim (`--dialog-status`).
+pub(crate) fn dialog_shim_status(as_json: bool) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        let status = arke_platform::windows::dialog_shim::current_status()?;
+        Ok(format_dialog_shim_status(&status, as_json))
+    }
+    #[cfg(not(windows))]
+    {
+        if as_json {
+            Ok(serde_json::json!({
+                "supported": false,
+                "enabled": false,
+                "reason": "Windows only"
+            })
+            .to_string())
+        } else {
+            Ok("Windows Common Item Dialog shim: unsupported on this OS (Windows only)".to_owned())
+        }
+    }
+}
+
+#[cfg(windows)]
+fn format_dialog_shim_status(
+    status: &arke_platform::windows::dialog_shim::FullStatus,
+    as_json: bool,
+) -> String {
+    if as_json {
+        return serde_json::json!({
+            "supported": true,
+            "enabled": status.reg.is_enabled(),
+            "open_clsid": status.reg.open.clsid,
+            "open_dll": status.reg.open.dll_path,
+            "open_owned": status.reg.open.owned_by_arke,
+            "save_clsid": status.reg.save.clsid,
+            "save_dll": status.reg.save.dll_path,
+            "save_owned": status.reg.save.owned_by_arke,
+            "expected_dll": status.expected_dll,
+            "dll_exists": status.dll_exists,
+            "arke_exe": status.arke_exe,
+            "config_path": status.config_path,
+            "config_enabled": status.config.as_ref().map(|c| c.enabled),
+            "env_kill_switch": status.env_kill_switch,
+            "file_kill_switch": status.file_kill_switch,
+            "kill_switch_file": status.kill_switch_file,
+            "exclude_file": status.exclude_file,
+            "log_file": status.log_file,
+        })
+        .to_string();
+    }
+    let state = if status.reg.is_enabled() {
+        if status.env_kill_switch || status.file_kill_switch {
+            "ENABLED (paused by kill switch)"
+        } else if !status.dll_exists {
+            "ENABLED (warning: shim DLL missing on disk)"
+        } else {
+            "ENABLED"
+        }
+    } else if status.reg.any_registered() {
+        "PARTIALLY REGISTERED (run --dialog-enable or --dialog-disable)"
+    } else {
+        "DISABLED (native Windows dialogs)"
+    };
+    let show = |p: &Option<std::path::PathBuf>| {
+        p.as_ref()
+            .map_or_else(|| "(none)".to_owned(), |p| p.display().to_string())
+    };
+    format!(
+        "Arke Common Item Dialog Shim: {state}\n\
+         Open CLSID ({}): {}\n\
+         Save CLSID ({}): {}\n\
+         Shim DLL exists: {}\n\
+         Arke exe: {}\n\
+         Config: {}\n\
+         Env kill switch ({}): {}\n\
+         File kill switch ({}): {}\n\
+         Exclusions: {}\n\
+         Log: {}",
+        status.reg.open.clsid,
+        show(&status.reg.open.dll_path),
+        status.reg.save.clsid,
+        show(&status.reg.save.dll_path),
+        status.dll_exists,
+        show(&status.arke_exe),
+        show(&status.config_path),
+        arke_core::dialog_shim::KILL_SWITCH_ENV,
+        status.env_kill_switch,
+        show(&status.kill_switch_file),
+        status.file_kill_switch,
+        show(&status.exclude_file),
+        show(&status.log_file),
+    )
+}

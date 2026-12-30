@@ -31,7 +31,15 @@
 //!                               devices, see `phone_host.rs`
 //!   arke --overlay-host         (internal) hidden process asking a program for its marks on files,
 //!                               see `platform/windows/overlay_host.rs`
-//!   arke --pick-file            (internal) one file dialog for Settings, see `platform/src/windows/picker.rs`
+//!   arke --pick-file [opts]     open the Arke Picker modal for Open/Save file selection (JSON on stdout)
+//!   arke --pick-folder [opts]   open the Arke Picker modal for folder selection (JSON on stdout)
+//!   arke --dialog-enable [--dll <path>]
+//!                               (Windows) opt in to the reversible HKCU Common Item Dialog COM shim
+//!   arke --dialog-disable       (Windows) remove the HKCU Common Item Dialog COM shim registration
+//!   arke --dialog-status [--json]
+//!                               (Windows) report the Common Item Dialog COM shim status
+//!   arke --picker-host          (internal) JSON stdio picker host used by `arke_dialog_shim.dll`
+//!   arke --native-pick-dialog   (internal) native Windows file dialog helper for Settings, see `platform/src/windows/picker.rs`
 //!   arke --admin-helper         (internal, Linux, started by pkexec as root) runs one operation as
 //!                               administrator, see `platform/linux/admin.rs`
 //!   arke --polkit-policy        (Linux) prints the polkit action the packages install for it
@@ -149,6 +157,7 @@ mod phone_host;
 // Where Arke keeps its files; part of the platform layer (`platform/src/paths.rs`)
 use platform::paths;
 mod pick_file;
+mod picker;
 mod place_names;
 mod platform;
 mod prefs;
@@ -291,10 +300,23 @@ pub fn run() -> std::process::ExitCode {
         };
         return run_api_cli(json.trim());
     }
-    // The platform's own one-shot helpers (on Windows a Browse button's file dialog, and whether
-    // the shell reaches Arke's folder-open COM class).
+    // The platform's own one-shot helpers (on Windows a Browse button's native file dialog, and
+    // whether the shell reaches Arke's folder-open COM class).
     if let Some(code) = platform::sys::run_helper(&args) {
         return code;
+    }
+    // Arke Picker CLI (`--pick-file`, `--pick-folder`, `--picker-host`) and reversible HKCU
+    // Windows Common Item Dialog shim management (`--dialog-enable`, `--dialog-disable`,
+    // `--dialog-status`).
+    let raw_os_args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    match picker::cli::parse_cli(&raw_os_args) {
+        Ok(Some(action)) => return picker::cli::run_cli(action),
+        Ok(None) => {}
+        Err(err) => {
+            bench_index::console::attach();
+            bench_index::console::stderr(&format!("error: {err}\n"));
+            return std::process::ExitCode::FAILURE;
+        }
     }
     let mut args = parse_args();
     // As the folder handler the shell hands over every folder, virtual ones included: what Arke
@@ -341,6 +363,7 @@ pub fn run() -> std::process::ExitCode {
     }
     // Nothing else starts: no log file, tray, window or resident process.
     if args.restore_explorer {
+        let _ = platform::sys::dialog_shim_disable();
         return if platform::takeover::restore_cli() {
             std::process::ExitCode::SUCCESS
         } else {

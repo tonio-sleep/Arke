@@ -856,7 +856,7 @@ pub(crate) fn send(_req: &Request, _timeout: Duration) -> SendOutcome {
 #[cfg(not(target_os = "linux"))] // Ported: `linux/instance.rs`.
 pub(crate) fn serve<R: Into<Reply>>(
     listener: Listener,
-    _handler: impl Fn(Request) -> R + Send + 'static,
+    _handler: impl Fn(Request) -> R + Send + Sync + 'static,
 ) {
     match listener {}
 }

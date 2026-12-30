@@ -86,15 +86,24 @@ fn listen_at(endpoint: &Endpoint) -> Option<Listener> {
 /// opened), or the reply to an API request.
 pub(crate) fn serve<R: Into<Reply>>(
     listener: Listener,
-    handler: impl Fn(Request) -> R + Send + 'static,
+    handler: impl Fn(Request) -> R + Send + Sync + 'static,
 ) {
+    let handler = std::sync::Arc::new(handler);
     let spawned = std::thread::Builder::new()
         .name("arke-instance".into())
         .spawn(move || {
             let Listener(listener) = listener;
             loop {
                 match listener.accept() {
-                    Ok(mut connection) => handle_connection(&mut connection, &handler),
+                    Ok(mut connection) => {
+                        let handler_c = std::sync::Arc::clone(&handler);
+                        let worker = std::thread::Builder::new()
+                            .name("arke-sock-conn".into())
+                            .spawn(move || handle_connection(&mut connection, &*handler_c));
+                        if let Err(err) = worker {
+                            log::warn!("cannot spawn socket worker: {err}");
+                        }
+                    }
                     Err(err) => {
                         log::warn!("resident socket accept failed: {err}");
                         std::thread::sleep(Duration::from_millis(50));

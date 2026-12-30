@@ -45,8 +45,20 @@ drives and favorites.
 
 ### Open and Save dialogs in other programs are still Windows' own
 
-Replacing them needs code inside every other program, which Arke doesn't do by default. Why, and
-where it stands: [Discussion #1288](https://github.com/Koimsurai/Arke/discussions/1288).
+Windows has no supported built-in setting to replace the system Open/Save dialogs globally. By
+default Arke leaves other programs' dialogs untouched.
+
+If you want to use Arke's picker instead, you have three opt-in choices (see
+[Arke Picker & Windows Common Item Dialog Integration](picker.md)):
+
+- **CLI / API**: call `arke.exe --pick-file` or `arke.exe --pick-folder` (or `--api` `"cmd":"pick"`)
+  from scripts and tools.
+- **Per-user HKCU COM shim** (`arke.exe --dialog-enable` / `--dialog-disable`): registers a thin
+  per-user COM shim (`arke_dialog_shim.dll`) for `IFileOpenDialog`/`IFileSaveDialog` with instant
+  kill switches and automatic fallback to native Windows dialogs on any error or unsupported app
+  (such as `IFileDialogCustomize`, AppContainer/UWP, elevated, or 32-bit apps).
+- **Workflow bridge**: use the optional AutoHotkey v2 helper in
+  `tools/dialog-bridge/arke-dialog-bridge.ahk` to jump standard dialogs to Arke's active folder.
 
 ## Context menus
 
