@@ -31,7 +31,9 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           cargo build --profile release-fast -p arke-app --bin arke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --profile release-fast -p arke-dialog-shim
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Install Inno Setup 6.7.4
         uses: ./.github/actions/install-inno-setup

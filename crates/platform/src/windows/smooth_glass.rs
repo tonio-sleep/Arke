@@ -35,7 +35,7 @@ use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 use windows::core::{Interface as _, Result, h};
 use windows_numerics::Vector2;
 
-use crate::WindowRef;
+use super::WindowRef;
 
 /// Smooth saturation boost over the raw live host backdrop blur:
 /// 1.55× in dark mode, 1.35× in light mode.
