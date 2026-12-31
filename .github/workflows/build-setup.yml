@@ -24,12 +24,14 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: smooth-setup-x64
+          cache-on-failure: true
 
       - name: Build arke.exe and arke_dialog_shim.dll
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          cargo build --profile release-fast -p arke-app --bin arke -p arke-dialog-shim
+          cargo build --profile release-fast -p arke-app --bin arke
+          cargo build --profile release-fast -p arke-dialog-shim
 
       - name: Install Inno Setup 6.7.4
         uses: ./.github/actions/install-inno-setup
@@ -72,28 +74,28 @@ jobs:
           retention-days: 14
 
       - name: Publish GitHub Release
-        shell: pwsh
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $ErrorActionPreference = 'Stop'
-          $tag = 'smooth-setup'
-          $notes = @"
-          Windows x64 installer for Arke Smooth UI + Arke Picker 2.0 (commit ``${{ github.sha }}``).
+          set -euo pipefail
+          TAG="smooth-setup"
+          NOTES=$(cat <<EOF
+          Windows x64 installer for Arke Smooth UI + Arke Picker 2.0 (commit \`${{ github.sha }}\`).
 
           Running **arke-smooth-setup.exe**:
           - Automatically quits your running Arke and cleanly replaces your installed copy (keeps your pins, favorites, and workspaces).
-          - Bundles ``arke_dialog_shim.dll`` alongside ``arke.exe``.
+          - Bundles \`arke_dialog_shim.dll\` alongside \`arke.exe\`.
           - Applies the Smooth live-blur glass preset (system theme, Windows accent, live Acrylic blur, accent tint, weight 600, 100% scale).
-          "@
-          gh release view $tag 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag dist/arke-smooth-setup.exe dist/arke-smooth-setup.exe.sha256 --clobber
-            gh release edit $tag --title "Arke Smooth Setup (Windows x64)" --notes $notes --target ${{ github.sha }}
-          } else {
-            gh release create $tag dist/arke-smooth-setup.exe dist/arke-smooth-setup.exe.sha256 `
-              --title "Arke Smooth Setup (Windows x64)" `
-              --notes $notes `
-              --prerelease `
-              --target ${{ github.sha }}
-          }
+          EOF
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/arke-smooth-setup.exe dist/arke-smooth-setup.exe.sha256 --clobber
+            gh release edit "$TAG" --title "Arke Smooth Setup (Windows x64)" --notes "$NOTES" --target "${{ github.sha }}"
+          else
+            gh release create "$TAG" dist/arke-smooth-setup.exe dist/arke-smooth-setup.exe.sha256 \
+              --title "Arke Smooth Setup (Windows x64)" \
+              --notes "$NOTES" \
+              --prerelease \
+              --target "${{ github.sha }}"
+          fi
