@@ -81,10 +81,11 @@ pub fn segment<E: Styled + StatefulInteractiveElement>(
     if on {
         el.bg(theme::segment_thumb())
             .shadow(theme::elev_thumb())
+            .font_weight(theme::FW_STRONG)
             .text_color(theme::text())
     } else {
         el.text_color(idle)
-            .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
-            .active(|s| s.bg(theme::wash_strong()))
+            .hover(|s| s.bg(theme::glass_hover()).text_color(theme::text()))
+            .active(|s| s.bg(theme::glass_track()))
     }
 }

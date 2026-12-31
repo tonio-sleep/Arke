@@ -23,11 +23,11 @@ pub fn field_frame(focused: bool) -> Div {
         .items_center()
         .rounded(theme::r_8())
         .border_1()
-        .when(focused, |d| {
-            d.bg(theme::surface()).border_color(theme::signal_line())
-        })
-        .when(!focused, |d| {
-            d.bg(theme::wash()).border_color(theme::line())
+        .bg(theme::glass_well())
+        .border_color(if focused {
+            theme::signal()
+        } else {
+            theme::clear()
         })
 }
 
@@ -36,17 +36,13 @@ pub fn field(input: &Entity<TextInput>, window: &Window, cx: &App) -> Div {
     field_frame(input.focus_handle(cx).is_focused(window)).child(input.clone())
 }
 
-/// A search box's fill and line (drawn with `border_1`): the surface inside the accent's line
-/// while it has the focus; at rest a light wash whose line shows only once something is `typed`,
-/// so an empty box sits quietly in its bar. The path bar wears the same, so the two read as the
-/// same kind of field.
-pub fn search_field(focused: bool, typed: bool) -> (Rgba, Rgba) {
+/// A search box's fill and line: Smooth's borderless recessed `glass_well` at rest, gaining a
+/// crisp accent outline when focused.
+pub fn search_field(focused: bool, _typed: bool) -> (Rgba, Rgba) {
     if focused {
-        (theme::surface(), theme::signal_line())
-    } else if typed {
-        (theme::wash(), theme::line_strong())
+        (theme::glass_well(), theme::signal())
     } else {
-        (theme::wash(), theme::clear())
+        (theme::glass_well(), theme::clear())
     }
 }
 

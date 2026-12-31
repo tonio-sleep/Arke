@@ -501,9 +501,9 @@ pub fn paper_gap() -> Pixels {
     by_room(4., 8., 12.)
 }
 
-/// The paper's corner radius. Subtly rounded (6–9 px) to match Smooth's floating glass islands.
+/// The paper's corner radius. Matches Smooth's 35% corner spec (6.3 / 8.4 / 9.8 px).
 pub fn r_paper() -> Pixels {
-    by_room(6., 8., 9.)
+    by_room(6.3, 8.4, 9.8)
 }
 
 // --- The file list's insets (#448) ---
@@ -520,9 +520,9 @@ pub fn row_wash_inset() -> Pixels {
     by_room(1., 2., 3.)
 }
 
-/// Corner radius of a list row's highlight.
+/// Corner radius of a list row's highlight (Smooth carried cards: 5.25 px).
 pub fn r_row() -> Pixels {
-    by_room(5., 6., 7.)
+    by_room(4.5, 5.25, 6.3)
 }
 
 // --- The photo wall (#289) ---
@@ -707,12 +707,12 @@ scaled!(icon_sm, 12.);
 
 // --- Radii: outer - padding = inner ---
 
-// Controls up to 24 px (subtle buttons, small icon buttons, chips), badges, keycaps, thumbnails.
-scaled!(r_4, 4.);
-// Controls from 26 to 32 px (buttons, text boxes), rows, menu rows, cards (Smooth 6-9 px).
-scaled!(r_8, 6.);
-// Floating surfaces: menus, dropdown lists, flyouts, dialogs, toasts (Smooth max 9 px).
-scaled!(r_12, 9.);
+// Controls up to 24 px (subtle buttons, small icon buttons, chips), badges, keycaps, tooltips (Smooth: 3.85 px).
+scaled!(r_4, 3.85);
+// Controls from 26 to 32 px (buttons, text boxes), menu rows, tray widgets (Smooth: 6.3 px).
+scaled!(r_8, 6.3);
+// Large floating surfaces: menus, dropdown lists, flyouts, dialogs, toasts (Smooth: 9.8 px).
+scaled!(r_12, 9.8);
 /// Pills, progress bars.
 pub const R_FULL: Pixels = px(999.);
 /// Line height (relative to the font size) for text in a box shorter than the default line
@@ -742,9 +742,9 @@ pub fn dialog_gap() -> Pixels {
 text_width!(menu_min_w, 240.);
 
 /// How far a menu's or a dropdown list's rows sit in from its sides, and its padding above the
-/// first row and below the last: the panel's [`r_12`] less this is the rows' [`r_8`].
+/// first row and below the last: the panel's [`r_12`] (9.8 px) less this (3.5 px) is the rows' [`r_8`] (6.3 px).
 pub fn menu_inset() -> Pixels {
-    scaled_px(3.)
+    scaled_px(3.5)
 }
 
 /// Between a control and its tooltip below it (buttons in a horizontal bar).
@@ -1154,10 +1154,10 @@ pub fn accent_default() -> Rgba {
 fn accent_for(color: Rgba, palette: &Palette) -> (Rgba, Rgba) {
     let (l, c, h) = to_oklch(color);
     let dark_theme = luminance(palette.surface) < 0.2;
-    // Text on it: white or a very dark shade of the same hue, whichever contrasts more.
+    // Text on it: Smooth's #101014 dark ink or white, whichever contrasts more.
     let white = hex(0xffffff);
     let smooth_dark_ref = hex(0x131318);
-    let deep = in_gamut(0.17, 0.02, h);
+    let deep = hex(0x101014);
     let clear_enough = |candidate: Rgba| {
         let base_ok = contrast(candidate, palette.surface) >= ACCENT_CONTRAST
             && contrast(candidate, palette.ground) >= ACCENT_CONTRAST
@@ -1625,7 +1625,7 @@ fn accent_hue_deg() -> f32 {
 
 /// Smooth's vertical accent-tinted live-blur glass wash (top-to-bottom):
 /// - Dark: top `HSL(h, 16%, 7.5%) @ 35%`, bottom `HSL(h, 20%, 5.5%) @ 43%` (solid fallback `HSL(h, 10%, 9%)`).
-/// - Light: top `HSL(h, 30%, 97%) @ 60%`, bottom `mix(base, HSL(h, 35%, 90%), 0.6) @ 66%`.
+/// - Light: top `HSL(h, 30%, 97%) @ 59.7%`, bottom `mix(base, HSL(h, 35%, 90%), 0.6) @ 65.7%` (solid fallback `HSL(h, 18%, 95%)`).
 pub fn glass_gradient() -> gpui::Background {
     let h = accent_hue_deg();
     let translucent = mica();
@@ -1642,9 +1642,10 @@ pub fn glass_gradient() -> gpui::Background {
         let top_base = hsl_rgba(h, 0.30, 0.97, 1.);
         let bot_base = mix(top_base, hsl_rgba(h, 0.35, 0.90, 1.), 0.6);
         if translucent {
-            (alpha(top_base, 0.60), alpha(bot_base, 0.66))
+            (alpha(top_base, 0.597), alpha(bot_base, 0.657))
         } else {
-            (top_base, bot_base)
+            let solid = hsl_rgba(h, 0.18, 0.95, 1.);
+            (solid, mix(solid, hsl_rgba(h, 0.22, 0.91, 1.), 0.5))
         }
     };
     gpui::linear_gradient(
@@ -1881,9 +1882,12 @@ pub fn tray() -> Rgba {
 pub fn surface() -> Rgba {
     paper_tint(0).unwrap_or_else(|| p().surface)
 }
-/// Overlays: menus, tooltips, dialogs. In the dark theme they take the background tint, when one
-/// is set, like the sidebar (#798); the light theme's stay white.
+/// Overlays: menus, tooltips, dialogs. Under Acrylic uses Smooth's accent-tinted flat glass
+/// popover fill; otherwise takes the dark theme's background tint when set (#798).
 pub fn overlay() -> Rgba {
+    if acrylic() {
+        return glass_popover();
+    }
     if is_dark() {
         let value = OVERLAY_TINT.load(Ordering::Relaxed);
         if value != NO_ACCENT {
@@ -2338,9 +2342,9 @@ pub fn elev_window() -> Vec<BoxShadow> {
 
 // --- Segmented controls (view switcher, search scope) ---
 
-/// The groove the segments sit in: Smooth `track` (`white @ 12%` dark, `black @ 8%` light).
+/// The groove the segments sit in: Smooth `well` (`white @ 6.5%` dark, `black @ 5.5%` light).
 pub fn segment_track() -> Rgba {
-    glass_track()
+    glass_well()
 }
 /// The selected segment: Smooth `raised` (`white @ 17%` dark, `white @ 88%` light).
 pub fn segment_thumb() -> Rgba {

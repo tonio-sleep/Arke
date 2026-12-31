@@ -172,12 +172,12 @@ pub fn dropdown_button(
         .justify_between()
         .gap(theme::s_12())
         .rounded(theme::r_8())
-        .border_1()
-        .border_color(theme::line_strong())
+        .font_weight(theme::FW_STRONG)
         .cursor_pointer()
-        .when(open, |d| d.bg(theme::wash_strong()))
+        .when(open, |d| d.bg(theme::glass_raised()))
         .when(!open, |d| {
-            d.bg(theme::wash()).hover(|s| s.bg(theme::wash_strong()))
+            d.bg(theme::glass_track())
+                .hover(|s| s.bg(theme::glass_raised()))
         })
         .child(
             div()

@@ -158,17 +158,17 @@ impl RenderOnce for Card {
         });
         let rows = rows.into_iter().enumerate().map(|(ix, row)| {
             div()
-                .when(ix > 0, |d| d.border_t_1().border_color(theme::line()))
+                .when(ix > 0, |d| {
+                    d.border_t_1().border_color(theme::glass_divider())
+                })
                 .child(row)
         });
         let mut el = div().flex().flex_col().children(heading).child(
             div()
                 .flex()
                 .flex_col()
-                .rounded(theme::r_8())
+                .rounded(theme::r_paper())
                 .bg(theme::card())
-                .border_1()
-                .border_color(theme::line())
                 .overflow_hidden()
                 .children(rows),
         );

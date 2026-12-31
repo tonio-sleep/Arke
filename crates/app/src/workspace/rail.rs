@@ -1626,9 +1626,11 @@ impl Sidebar {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme::frame_solid())
-            .border_r_1()
-            .border_color(theme::line())
+            .bg(if theme::acrylic() {
+                theme::glass_popover()
+            } else {
+                theme::frame_solid()
+            })
             .shadow(theme::elev_float())
             .children(self.render_brand_row(cx))
             .children(

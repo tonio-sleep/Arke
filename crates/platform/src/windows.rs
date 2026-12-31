@@ -418,17 +418,19 @@ const fn rgb_of_abgr(abgr: u32) -> u32 {
     u32::from_be_bytes([0, red, green, blue])
 }
 
-/// Sets a dark or light window frame (title bar, Mica). Needed when the app theme differs from
-/// the system's, otherwise Mica keeps the system color and looks washed out. Per window only.
+/// Sets a dark or light window frame (title bar, Mica/Acrylic) and hides Windows 11's 1 px DWM
+/// border rim (`DWMWA_COLOR_NONE`) to match Smooth's borderless floating glass. Per window only.
 pub fn set_dark_frame(window: WindowRef, dark: bool) {
     use windows::Win32::Foundation::HWND;
-    use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
-    let hwnd = window.raw();
+    use windows::Win32::Graphics::Dwm::{
+        DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
+    };
+    let hwnd = HWND(window.raw() as *mut _);
     let value = windows::core::BOOL::from(dark);
     // SAFETY: hwnd is Arke's own live window; value is valid and correctly sized for the call.
     let set = unsafe {
         DwmSetWindowAttribute(
-            HWND(hwnd as *mut _),
+            hwnd,
             DWMWA_USE_IMMERSIVE_DARK_MODE,
             (&raw const value).cast(),
             u32::try_from(size_of::<windows::core::BOOL>()).unwrap_or(4),
@@ -438,6 +440,16 @@ pub fn set_dark_frame(window: WindowRef, dark: bool) {
     if let Err(err) = set {
         log::debug!("could not set a dark ({dark}) window frame: {err}");
     }
+    let no_border = DWMWA_COLOR_NONE;
+    // SAFETY: hwnd is Arke's own live window; no_border is a valid COLORREF (u32) sentinel.
+    let _ = unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            (&raw const no_border).cast(),
+            u32::try_from(size_of::<u32>()).unwrap_or(4),
+        )
+    };
 }
 
 /// Windows version (major, minor, build). RtlGetVersion ignores the compatibility manifest.

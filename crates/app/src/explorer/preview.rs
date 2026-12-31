@@ -1131,7 +1131,7 @@ impl Explorer {
         let frame = || {
             preview_frame(self.measured.fit.preview_w)
                 .border_l_1()
-                .border_color(theme::line())
+                .border_color(theme::glass_divider())
         };
         if self.quick_look.open {
             // Quick Look shows the item itself, but the pane keeps its room: the list behind it

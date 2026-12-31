@@ -29,7 +29,7 @@ use super::{
 };
 use crate::assets::{self, Icon};
 use crate::chrome::ChromeExt as _;
-use crate::components::{Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize};
+use crate::components::{Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize, Keycap};
 use crate::explorer::header::{SortedBy, label_cell};
 use crate::file_icons;
 use crate::folder_icon::folder_icon;
@@ -233,11 +233,11 @@ impl PickerView {
 
         div()
             .id("picker-sidebar-pane")
-            .w(theme::width_for_text(208.))
+            .w(theme::width_for_text(204.))
             .flex_none()
             .h_full()
-            .rounded(theme::r_paper())
-            .bg(theme::glass_card())
+            .border_r_1()
+            .border_color(theme::glass_divider())
             .overflow_hidden()
             .flex()
             .flex_col()
@@ -367,8 +367,6 @@ impl PickerView {
             .flex_1()
             .min_w_0()
             .h_full()
-            .rounded(theme::r_paper())
-            .bg(theme::glass_card())
             .overflow_hidden()
             .flex()
             .flex_col()
@@ -1038,7 +1036,7 @@ impl PickerView {
             };
 
             let row_bg = if is_selected {
-                theme::list_selection(true)
+                theme::signal_tint()
             } else if is_cursor {
                 theme::glass_hover()
             } else {
@@ -1053,6 +1051,12 @@ impl PickerView {
                 .mx(theme::s_8())
                 .px(theme::s_12())
                 .rounded(theme::r_row())
+                .border_1()
+                .border_color(if is_selected {
+                    theme::signal()
+                } else {
+                    theme::clear()
+                })
                 .flex()
                 .items_center()
                 .gap(theme::s_12())
@@ -1251,11 +1255,11 @@ impl PickerView {
                 };
 
                 let tile_bg = if is_selected {
-                    theme::list_selection(true)
+                    theme::signal_tint()
                 } else if is_cursor {
-                    theme::glass_hover()
+                    theme::glass_track()
                 } else {
-                    theme::clear()
+                    theme::glass_card()
                 };
 
                 row_el = row_el.child(
@@ -1267,9 +1271,15 @@ impl PickerView {
                         .min_w_0()
                         .h_full()
                         .p(theme::s_8())
-                        .rounded(theme::r_8())
+                        .rounded(theme::r_row())
+                        .border_1()
+                        .border_color(if is_selected {
+                            theme::signal()
+                        } else {
+                            theme::clear()
+                        })
                         .bg(tile_bg)
-                        .hover(|s| if is_selected { s } else { s.bg(theme::glass_hover()) })
+                        .hover(|s| if is_selected { s } else { s.bg(theme::glass_track()) })
                         .cursor_pointer()
                         .flex()
                         .flex_col()
@@ -1706,6 +1716,28 @@ impl PickerView {
             );
         }
 
+        let hint = |key: &'static str, label: &'static str| {
+            div()
+                .flex()
+                .items_center()
+                .gap(theme::s_4())
+                .child(Keycap::new(key))
+                .child(
+                    div()
+                        .text_size(theme::fs_11())
+                        .text_color(theme::text_subtle())
+                        .child(label),
+                )
+        };
+        let hints_strip = div()
+            .flex()
+            .items_center()
+            .gap(theme::s_12())
+            .overflow_hidden()
+            .child(hint("Enter", "Open"))
+            .child(hint("Alt+P", "Preview"))
+            .child(hint("Esc", "Close"));
+
         let left_slot: AnyElement = if self.request.mode.is_save() {
             let label = self
                 .request
@@ -1742,14 +1774,22 @@ impl PickerView {
                 )
                 .into_any_element()
         } else {
-            let summary = self.selection_summary();
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(theme::fs_12())
-                .text_color(theme::text_muted())
-                .truncate()
-                .child(SharedString::from(summary))
+                .flex()
+                .items_center()
+                .gap(theme::s_12())
+                .child(hints_strip)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(theme::fs_11())
+                        .text_color(theme::text_subtle())
+                        .truncate()
+                        .child(SharedString::from(self.selection_summary())),
+                )
                 .into_any_element()
         };
 
@@ -1794,7 +1834,34 @@ impl PickerView {
                     .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
             );
 
-        footer.child(row).into_any_element()
+        footer = footer.child(row);
+        if self.request.mode.is_save() {
+            footer = footer.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(theme::s_12())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(theme::s_12())
+                            .child(hint("Enter", "Save"))
+                            .child(hint("Alt+P", "Preview"))
+                            .child(hint("Esc", "Close")),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(theme::fs_11())
+                            .text_color(theme::text_subtle())
+                            .child(SharedString::from(self.selection_summary())),
+                    ),
+            );
+        }
+
+        footer.into_any_element()
     }
 
     fn selection_summary(&self) -> String {
