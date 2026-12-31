@@ -416,3 +416,128 @@ fn integration_api_pick_parses_and_rejects_wm_copydata() {
         other => panic!("expected Action::Pick, got {other:?}"),
     }
 }
+
+#[gpui::test]
+fn smooth_wheel_scroll_interpolates_without_panicking(cx: &mut TestAppContext) {
+    use gpui::{
+        AnyWindowHandle, AppContext as _, Context, InteractiveElement as _, IntoElement,
+        ParentElement, Render, ScrollDelta, ScrollEvent, ScrollHandle, StatefulInteractiveElement,
+        Styled, Window, div, point, px,
+    };
+
+    struct SmoothWheelGuard;
+    impl Drop for SmoothWheelGuard {
+        fn drop(&mut self) {
+            gpui::set_smooth_wheel_scroll(false);
+        }
+    }
+
+    struct ScrollBox {
+        scroll_handle: ScrollHandle,
+    }
+
+    impl Render for ScrollBox {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(
+                div()
+                    .id("smooth-scroll-box")
+                    .w(px(200.))
+                    .h(px(100.))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll_handle)
+                    .child(div().w_full().h(px(1000.))),
+            )
+        }
+    }
+
+    gpui::set_smooth_wheel_scroll(true);
+    let _guard = SmoothWheelGuard;
+
+    let scroll_handle = ScrollHandle::new();
+    let window: AnyWindowHandle = cx
+        .add_window({
+            let scroll_handle = scroll_handle.clone();
+            move |_, _| ScrollBox { scroll_handle }
+        })
+        .into();
+
+    cx.update_window(window, |_, window, cx| {
+        window.draw(cx).clear(cx);
+        // Discrete mouse-wheel notch outside render() must never panic or drop input callbacks.
+        window.dispatch_event(
+            gpui::PlatformInput::Scroll(ScrollEvent {
+                position: point(px(50.), px(50.)),
+                delta: ScrollDelta::Lines(point(0., -3.)),
+                ..ScrollEvent::default()
+            }),
+            cx,
+        );
+    })
+    .unwrap();
+
+    let mut prev_y = f32::from(scroll_handle.offset().y);
+    let mut frames = 0;
+    loop {
+        let ran = cx
+            .update_window(window, |_, window, cx| {
+                let count = window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+                count
+            })
+            .unwrap();
+        if ran == 0 {
+            break;
+        }
+        frames += 1;
+        let cur_y = f32::from(scroll_handle.offset().y);
+        assert!(
+            cur_y <= prev_y + 0.01,
+            "critically damped spring must move monotonically without overshoot: prev={prev_y} cur={cur_y}"
+        );
+        prev_y = cur_y;
+        assert!(frames < 200, "smooth wheel scroll did not settle cleanly");
+    }
+
+    assert!(
+        frames >= 2,
+        "expected multi-frame smooth interpolation, got {frames} frame(s)"
+    );
+    let settled_y = f32::from(scroll_handle.offset().y);
+    assert!(
+        settled_y < -20.0,
+        "expected scroll offset to advance downward, got {settled_y}"
+    );
+
+    // Scrolling past the top boundary must detect GPUI's clamp and settle immediately.
+    scroll_handle.set_offset(point(px(0.), px(0.)));
+    cx.update_window(window, |_, window, cx| {
+        window.draw(cx).clear(cx);
+        window.dispatch_event(
+            gpui::PlatformInput::Scroll(ScrollEvent {
+                position: point(px(50.), px(50.)),
+                delta: ScrollDelta::Lines(point(0., 3.)),
+                ..ScrollEvent::default()
+            }),
+            cx,
+        );
+    })
+    .unwrap();
+
+    let mut boundary_frames = 0;
+    while cx
+        .update_window(window, |_, window, cx| {
+            let count = window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            count
+        })
+        .unwrap()
+        > 0
+    {
+        boundary_frames += 1;
+        assert!(
+            boundary_frames < 10,
+            "clamped boundary scroll should settle immediately"
+        );
+    }
+    assert_eq!(scroll_handle.offset().y, px(0.));
+}

@@ -73,6 +73,7 @@ struct SmoothWheelState {
     last_x: f32,
     last_y: f32,
     last_tick: Instant,
+    started_at: Instant,
     running: bool,
 }
 
@@ -97,10 +98,11 @@ fn drive_smooth_wheel_scroll(
     delta_y: Pixels,
     view: EntityId,
     window: &mut Window,
-    cx: &mut App,
 ) {
     let key = Rc::as_ptr(scroll_offset) as usize;
-    let cur = *scroll_offset.borrow();
+    let Ok(cur) = scroll_offset.try_borrow().map(|offset| *offset) else {
+        return;
+    };
     let cur_x = f32::from(cur.x);
     let cur_y = f32::from(cur.y);
     let now = Instant::now();
@@ -117,20 +119,22 @@ fn drive_smooth_wheel_scroll(
             last_x: cur_x,
             last_y: cur_y,
             last_tick: now,
+            started_at: now,
             running: false,
         });
-        if !state.running || (cur_x - state.last_x).abs() > 1.5 {
+        if !state.running || (cur_x - state.last_x).abs() > 0.5 {
             state.target_x = cur_x;
             state.vel_x = 0.0;
             state.last_x = cur_x;
         }
-        if !state.running || (cur_y - state.last_y).abs() > 1.5 {
+        if !state.running || (cur_y - state.last_y).abs() > 0.5 {
             state.target_y = cur_y;
             state.vel_y = 0.0;
             state.last_y = cur_y;
         }
         state.target_x += f32::from(delta_x);
         state.target_y += f32::from(delta_y);
+        state.started_at = now;
         if state.running {
             false
         } else {
@@ -141,11 +145,15 @@ fn drive_smooth_wheel_scroll(
     });
 
     if should_start {
-        tick_smooth_wheel_scroll(key, view, window, cx);
+        tick_smooth_wheel_scroll(key, view, window);
     }
 }
 
-fn tick_smooth_wheel_scroll(key: usize, view: EntityId, window: &mut Window, cx: &mut App) {
+fn tick_smooth_wheel_scroll(key: usize, view: EntityId, window: &mut Window) {
+    // `on_next_frame` already calls `platform_window.schedule_frame()` and
+    // `invalidator.wake_platform()`. Do NOT call `window.request_animation_frame()` here:
+    // that reads `current_view()` from `rendered_entity_stack`, which is empty outside
+    // `render()` and panics inside `WM_MOUSEWHEEL` / next-frame callbacks.
     window.on_next_frame(move |window, cx| {
         let mut keep_going = false;
         let mut notify = false;
@@ -159,6 +167,10 @@ fn tick_smooth_wheel_scroll(key: usize, view: EntityId, window: &mut Window, cx:
                 map.remove(&key);
                 return;
             };
+            let Ok(mut offset) = offset_rc.try_borrow_mut() else {
+                map.remove(&key);
+                return;
+            };
             let now = Instant::now();
             let dt = now
                 .saturating_duration_since(state.last_tick)
@@ -166,27 +178,34 @@ fn tick_smooth_wheel_scroll(key: usize, view: EntityId, window: &mut Window, cx:
                 .clamp(1.0 / 240.0, 0.05);
             state.last_tick = now;
 
-            let mut offset = offset_rc.borrow_mut();
             let cur_x = f32::from(offset.x);
             let cur_y = f32::from(offset.y);
 
             // If GPUI clamped the scroll offset at an edge or external code jumped it, sync cleanly.
-            if (cur_x - state.last_x).abs() > 1.5 {
+            if (cur_x - state.last_x).abs() > 0.5 {
                 state.target_x = cur_x;
                 state.vel_x = 0.0;
             }
-            if (cur_y - state.last_y).abs() > 1.5 {
+            if (cur_y - state.last_y).abs() > 0.5 {
                 state.target_y = cur_y;
                 state.vel_y = 0.0;
             }
 
-            let (mut next_x, mut vx) =
-                step_critically_damped(cur_x, state.vel_x, state.target_x, dt);
-            let (mut next_y, mut vy) =
-                step_critically_damped(cur_y, state.vel_y, state.target_y, dt);
+            let timed_out =
+                now.saturating_duration_since(state.started_at) > Duration::from_millis(1500);
+            let (mut next_x, mut vx) = if timed_out {
+                (state.target_x, 0.0)
+            } else {
+                step_critically_damped(cur_x, state.vel_x, state.target_x, dt)
+            };
+            let (mut next_y, mut vy) = if timed_out {
+                (state.target_y, 0.0)
+            } else {
+                step_critically_damped(cur_y, state.vel_y, state.target_y, dt)
+            };
 
-            let settled_x = (next_x - state.target_x).abs() < 0.25 && vx.abs() < 2.0;
-            let settled_y = (next_y - state.target_y).abs() < 0.25 && vy.abs() < 2.0;
+            let settled_x = timed_out || ((next_x - state.target_x).abs() < 0.25 && vx.abs() < 2.0);
+            let settled_y = timed_out || ((next_y - state.target_y).abs() < 0.25 && vy.abs() < 2.0);
             if settled_x {
                 next_x = state.target_x;
                 vx = 0.0;
@@ -208,7 +227,7 @@ fn tick_smooth_wheel_scroll(key: usize, view: EntityId, window: &mut Window, cx:
             }
 
             if settled_x && settled_y {
-                state.running = false;
+                map.remove(&key);
             } else {
                 keep_going = true;
             }
@@ -218,11 +237,9 @@ fn tick_smooth_wheel_scroll(key: usize, view: EntityId, window: &mut Window, cx:
             cx.notify(view);
         }
         if keep_going {
-            tick_smooth_wheel_scroll(key, view, window, cx);
+            tick_smooth_wheel_scroll(key, view, window);
         }
     });
-    window.request_animation_frame();
-    let _ = cx;
 }
 
 const DEFAULT_TOOLTIP_SHOW_DELAY: Duration = Duration::from_millis(500);
@@ -3813,7 +3830,6 @@ impl Interactivity {
                             delta_y,
                             current_view,
                             window,
-                            cx,
                         );
                     } else {
                         scroll_mut.y += delta_y;
