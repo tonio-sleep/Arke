@@ -95,6 +95,7 @@ pub(crate) fn tile_shell(
     ring: bool,
     focused: bool,
 ) -> Stateful<Div> {
+    let smooth_selected = theme::acrylic() && selected && focused;
     tile.group(item_group(ix))
         .relative()
         .w(width)
@@ -106,14 +107,22 @@ pub(crate) fn tile_shell(
         .pt(theme::s_6())
         .px(theme::s_6())
         .gap(theme::s_6())
-        .rounded(theme::r_12())
+        .rounded(theme::r_row())
         .border_1()
-        .border_color(if ring && focused {
+        .border_color(if smooth_selected {
+            theme::signal()
+        } else if ring && focused {
             theme::signal_line()
         } else {
             theme::clear()
         })
-        .when(selected, |d| d.bg(theme::list_selection(focused)))
+        .when(selected, |d| {
+            d.bg(if smooth_selected {
+                theme::signal_tint()
+            } else {
+                theme::list_selection(focused)
+            })
+        })
         .when(!selected, |d| d.hover(|s| s.bg(theme::wash())))
 }
 

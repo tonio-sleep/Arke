@@ -102,10 +102,11 @@ pub(crate) fn apply_theme(window: &mut Window, cx: &mut App) {
     } else {
         gpui::WindowBackgroundAppearance::Opaque
     });
-    if theme::mica()
-        && let Some(hwnd) = Explorer::owner_from(window)
-    {
-        crate::platform::sys::set_dark_frame(hwnd, dark);
+    if let Some(hwnd) = Explorer::owner_from(window) {
+        if theme::mica() {
+            crate::platform::sys::set_dark_frame(hwnd, dark);
+        }
+        let _ = crate::platform::sys::set_smooth_glass(hwnd, theme::acrylic(), dark);
     }
 }
 

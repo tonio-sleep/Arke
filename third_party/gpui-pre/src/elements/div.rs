@@ -37,9 +37,12 @@ use std::{
     fmt::Debug,
     marker::PhantomData,
     mem,
-    rc::Rc,
-    sync::Arc,
-    time::Duration,
+    rc::{Rc, Weak},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering as AtomicOrdering},
+    },
+    time::{Duration, Instant},
 };
 
 use super::ImageCacheProvider;
@@ -48,6 +51,179 @@ use super::ImageCacheProvider;
 type StackSafe<T> = stacksafe::StackSafe<T>;
 #[cfg(not(feature = "stacker"))]
 type StackSafe<T> = T;
+
+static SMOOTH_WHEEL_SCROLL: AtomicBool = AtomicBool::new(false);
+
+/// Enables or disables Smooth's critically-damped spring interpolation for discrete mouse-wheel
+/// scrolling across every scrollable list and container.
+pub fn set_smooth_wheel_scroll(enabled: bool) {
+    SMOOTH_WHEEL_SCROLL.store(enabled, AtomicOrdering::Relaxed);
+}
+
+fn smooth_wheel_scroll_enabled() -> bool {
+    SMOOTH_WHEEL_SCROLL.load(AtomicOrdering::Relaxed)
+}
+
+struct SmoothWheelState {
+    offset: Weak<RefCell<Point<Pixels>>>,
+    target_x: f32,
+    target_y: f32,
+    vel_x: f32,
+    vel_y: f32,
+    last_x: f32,
+    last_y: f32,
+    last_tick: Instant,
+    running: bool,
+}
+
+thread_local! {
+    static SMOOTH_WHEEL_STATES: RefCell<HashMap<usize, SmoothWheelState>> =
+        RefCell::new(HashMap::default());
+}
+
+/// Smooth's critically-damped spring (`zeta = 1.0`, `omega = 22.0` rad/s): snappy, calm,
+/// interruptible mid-flight with preserved velocity, and zero overshoot.
+fn step_critically_damped(x: f32, v: f32, target: f32, dt: f32) -> (f32, f32) {
+    const OMEGA: f32 = 22.0;
+    let d = x - target;
+    let c = v + OMEGA * d;
+    let e = (-OMEGA * dt).exp();
+    (target + (d + c * dt) * e, (c - OMEGA * (d + c * dt)) * e)
+}
+
+fn drive_smooth_wheel_scroll(
+    scroll_offset: &Rc<RefCell<Point<Pixels>>>,
+    delta_x: Pixels,
+    delta_y: Pixels,
+    view: EntityId,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let key = Rc::as_ptr(scroll_offset) as usize;
+    let cur = *scroll_offset.borrow();
+    let cur_x = f32::from(cur.x);
+    let cur_y = f32::from(cur.y);
+    let now = Instant::now();
+
+    let should_start = SMOOTH_WHEEL_STATES.with(|map| {
+        let mut map = map.borrow_mut();
+        map.retain(|_, s| s.offset.strong_count() > 0);
+        let state = map.entry(key).or_insert_with(|| SmoothWheelState {
+            offset: Rc::downgrade(scroll_offset),
+            target_x: cur_x,
+            target_y: cur_y,
+            vel_x: 0.0,
+            vel_y: 0.0,
+            last_x: cur_x,
+            last_y: cur_y,
+            last_tick: now,
+            running: false,
+        });
+        if !state.running || (cur_x - state.last_x).abs() > 1.5 {
+            state.target_x = cur_x;
+            state.vel_x = 0.0;
+            state.last_x = cur_x;
+        }
+        if !state.running || (cur_y - state.last_y).abs() > 1.5 {
+            state.target_y = cur_y;
+            state.vel_y = 0.0;
+            state.last_y = cur_y;
+        }
+        state.target_x += f32::from(delta_x);
+        state.target_y += f32::from(delta_y);
+        if state.running {
+            false
+        } else {
+            state.running = true;
+            state.last_tick = now;
+            true
+        }
+    });
+
+    if should_start {
+        tick_smooth_wheel_scroll(key, view, window, cx);
+    }
+}
+
+fn tick_smooth_wheel_scroll(key: usize, view: EntityId, window: &mut Window, cx: &mut App) {
+    window.on_next_frame(move |window, cx| {
+        let mut keep_going = false;
+        let mut notify = false;
+
+        SMOOTH_WHEEL_STATES.with(|map| {
+            let mut map = map.borrow_mut();
+            let Some(state) = map.get_mut(&key) else {
+                return;
+            };
+            let Some(offset_rc) = state.offset.upgrade() else {
+                map.remove(&key);
+                return;
+            };
+            let now = Instant::now();
+            let dt = now
+                .saturating_duration_since(state.last_tick)
+                .as_secs_f32()
+                .clamp(1.0 / 240.0, 0.05);
+            state.last_tick = now;
+
+            let mut offset = offset_rc.borrow_mut();
+            let cur_x = f32::from(offset.x);
+            let cur_y = f32::from(offset.y);
+
+            // If GPUI clamped the scroll offset at an edge or external code jumped it, sync cleanly.
+            if (cur_x - state.last_x).abs() > 1.5 {
+                state.target_x = cur_x;
+                state.vel_x = 0.0;
+            }
+            if (cur_y - state.last_y).abs() > 1.5 {
+                state.target_y = cur_y;
+                state.vel_y = 0.0;
+            }
+
+            let (mut next_x, mut vx) =
+                step_critically_damped(cur_x, state.vel_x, state.target_x, dt);
+            let (mut next_y, mut vy) =
+                step_critically_damped(cur_y, state.vel_y, state.target_y, dt);
+
+            let settled_x = (next_x - state.target_x).abs() < 0.25 && vx.abs() < 2.0;
+            let settled_y = (next_y - state.target_y).abs() < 0.25 && vy.abs() < 2.0;
+            if settled_x {
+                next_x = state.target_x;
+                vx = 0.0;
+            }
+            if settled_y {
+                next_y = state.target_y;
+                vy = 0.0;
+            }
+
+            state.vel_x = vx;
+            state.vel_y = vy;
+            state.last_x = next_x;
+            state.last_y = next_y;
+
+            let new_pt = point(px(next_x), px(next_y));
+            if *offset != new_pt {
+                *offset = new_pt;
+                notify = true;
+            }
+
+            if settled_x && settled_y {
+                state.running = false;
+            } else {
+                keep_going = true;
+            }
+        });
+
+        if notify {
+            cx.notify(view);
+        }
+        if keep_going {
+            tick_smooth_wheel_scroll(key, view, window, cx);
+        }
+    });
+    window.request_animation_frame();
+    let _ = cx;
+}
 
 const DEFAULT_TOOLTIP_SHOW_DELAY: Duration = Duration::from_millis(500);
 const HOVERABLE_TOOLTIP_HIDE_DELAY: Duration = Duration::from_millis(500);
@@ -3580,8 +3756,8 @@ impl Interactivity {
             let current_view = window.current_view();
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
-                    let mut scroll_offset = scroll_offset.borrow_mut();
-                    let old_scroll_offset = *scroll_offset;
+                    let mut scroll_mut = scroll_offset.borrow_mut();
+                    let old_scroll_offset = *scroll_mut;
                     // Arke: a wheel set to scroll one screen at a time keeps a line of the last one
                     // in view. It goes along x where only that way scrolls (below).
                     let shown = if overflow.y == Overflow::Scroll {
@@ -3626,10 +3802,25 @@ impl Interactivity {
                             delta_x = Pixels::ZERO;
                         }
                     }
-                    scroll_offset.y += delta_y;
-                    scroll_offset.x += delta_x;
-                    if *scroll_offset != old_scroll_offset {
-                        cx.notify(current_view);
+                    if smooth_wheel_scroll_enabled()
+                        && !event.delta.precise()
+                        && (!delta_x.is_zero() || !delta_y.is_zero())
+                    {
+                        drop(scroll_mut);
+                        drive_smooth_wheel_scroll(
+                            &scroll_offset,
+                            delta_x,
+                            delta_y,
+                            current_view,
+                            window,
+                            cx,
+                        );
+                    } else {
+                        scroll_mut.y += delta_y;
+                        scroll_mut.x += delta_x;
+                        if *scroll_mut != old_scroll_offset {
+                            cx.notify(current_view);
+                        }
                     }
                 }
             });

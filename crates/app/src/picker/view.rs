@@ -15,8 +15,9 @@ use arke_core::file_look::Look;
 use arke_core::filetype::file_kind;
 use arke_core::format::{format_count, format_size_column, type_label};
 use gpui::{
-    AnyElement, Context, Focusable as _, FontWeight, InteractiveElement as _, MouseButton,
-    MouseDownEvent, Pixels, Render, SharedString, Window, div, img, prelude::*, svg, uniform_list,
+    AnimationExt as _, AnyElement, Context, Focusable as _, FontWeight, InteractiveElement as _,
+    MouseButton, MouseDownEvent, Pixels, Render, SharedString, Window, div, img, prelude::*, svg,
+    uniform_list,
 };
 
 use super::{
@@ -950,6 +951,11 @@ impl PickerView {
             .into_any_element()
         };
 
+        let fade_key = usize::try_from(self.generation)
+            .unwrap_or(0)
+            .wrapping_mul(4)
+            .wrapping_add(usize::from(mode == PickerViewMode::Grid));
+
         div()
             .flex_1()
             .min_h_0()
@@ -964,7 +970,11 @@ impl PickerView {
                     }
                 }),
             )
-            .child(content)
+            .child(div().size_full().child(content).with_animation(
+                ("picker-list-fade", fade_key),
+                gpui::Animation::new(crate::motion::FAST).with_easing(crate::motion::ease_out),
+                |el, t| el.opacity(0.45 + 0.55 * t),
+            ))
             .into_any_element()
     }
 

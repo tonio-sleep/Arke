@@ -210,11 +210,18 @@ pub(crate) fn refresh_ui_settings() {}
 #[cfg(not(target_os = "linux"))] // Ported: `linux/sys.rs`.
 pub(crate) fn sync_ui_settings(cx: &mut gpui::App) {
     refresh_ui_settings();
-    cx.set_reduce_motion(!crate::motion::enabled());
+    let enabled = crate::motion::enabled();
+    cx.set_reduce_motion(!enabled);
+    gpui::set_smooth_wheel_scroll(enabled);
 }
 
 /// Gives a window a dark or light frame: the frame is the system's here, left as it is.
 pub(crate) fn set_dark_frame(_window: WindowRef, _dark: bool) {}
+
+/// Smooth live-blur HostBackdrop glass: Windows only.
+pub(crate) fn set_smooth_glass(_window: WindowRef, _enable: bool, _dark: bool) -> bool {
+    false
+}
 
 /// Whether the system draws Mica behind windows: not here.
 pub(crate) fn supports_mica() -> bool {

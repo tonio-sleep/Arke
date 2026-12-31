@@ -51,9 +51,9 @@ pub(crate) use arke_platform::windows::{
     file_in_use, fixed_drive_roots, is_network_path, listed_drives, lower_io_priority,
     mouse_hover_time, move_cursor_to, network_drive_roots, os_str_to_wide, os_string_from_wide,
     raw_command_line, read_reg_dword, read_reg_string, reg_subkeys, run_elevated, set_dark_frame,
-    shortcut_naming, shutting_down, snap_to_default_button, supports_mica, system_accent,
-    system_display_locale, system_text_size, text_locale, too_old_for_windows, ui_locale,
-    user_locale_name, webdav_transport, wheel_lines_per_notch, windows_front_to_back,
+    set_smooth_glass, shortcut_naming, shutting_down, snap_to_default_button, supports_mica,
+    system_accent, system_display_locale, system_text_size, text_locale, too_old_for_windows,
+    ui_locale, user_locale_name, webdav_transport, wheel_lines_per_notch, windows_front_to_back,
     windows_version,
 };
 /// Whether [`run_elevated`] failed because the approval prompt was answered with "No" or closed.
@@ -814,7 +814,9 @@ fn windows10_ui_font() -> Option<&'static str> {
 /// off. Called at startup and whenever a window is activated.
 pub(crate) fn sync_ui_settings(cx: &mut gpui::App) {
     refresh_ui_settings();
-    cx.set_reduce_motion(!crate::motion::enabled());
+    let enabled = crate::motion::enabled();
+    cx.set_reduce_motion(!enabled);
+    gpui::set_smooth_wheel_scroll(enabled);
 }
 
 /// Whether scrollbars stay fully drawn: Windows 10, or "Always show scrollbars" on Windows 11

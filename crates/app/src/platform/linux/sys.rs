@@ -164,7 +164,9 @@ pub(crate) fn refresh_ui_settings() {
 /// first as the app starts, so it also starts the clipboard's bridge to the UI thread (once).
 pub(crate) fn sync_ui_settings(cx: &mut gpui::App) {
     refresh_ui_settings();
-    cx.set_reduce_motion(!crate::motion::enabled());
+    let enabled = crate::motion::enabled();
+    cx.set_reduce_motion(!enabled);
+    gpui::set_smooth_wheel_scroll(enabled);
     super::clipboard::serve(cx);
 }
 

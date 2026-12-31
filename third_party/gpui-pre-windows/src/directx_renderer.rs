@@ -1671,9 +1671,10 @@ impl DirectComposition {
         devices: &DirectXRendererDevices,
     ) -> Result<Self> {
         let comp_device = get_comp_device(dxgi_device)?;
-        // Upstream's `false` (zed#66368): the scene goes below child windows. The top border
-        // doesn't depend on it.
-        let comp_target = unsafe { comp_device.CreateTargetForHwnd(hwnd, false) }?;
+        // Put the premultiplied-alpha GPUI scene in the topmost DirectComposition slot so
+        // Smooth's live HostBackdrop + saturation visual tree can composite underneath on the
+        // non-topmost target slot (`crates/platform/src/windows/smooth_glass.rs`).
+        let comp_target = unsafe { comp_device.CreateTargetForHwnd(hwnd, true) }?;
         let root_visual = unsafe { comp_device.CreateVisual() }?;
         let comp_visual = unsafe { comp_device.CreateVisual() }?;
         unsafe { root_visual.AddVisual(&comp_visual, false, None) }?;

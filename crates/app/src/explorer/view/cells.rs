@@ -78,6 +78,7 @@ pub(crate) fn row_wash(
     drop_ok: Option<Rc<Cell<bool>>>,
 ) -> gpui::Div {
     let inset = theme::row_wash_inset();
+    let smooth_selected = theme::acrylic() && is_selected && focused;
     div()
         .debug_selector(move || format!("row-wash-{ix}"))
         .absolute()
@@ -87,12 +88,20 @@ pub(crate) fn row_wash(
         .bottom(inset)
         .rounded(theme::r_row())
         .border_1()
-        .border_color(if is_cursor && focused {
+        .border_color(if smooth_selected {
+            theme::signal()
+        } else if is_cursor && focused {
             theme::signal_line()
         } else {
             theme::clear()
         })
-        .when(is_selected, |d| d.bg(theme::list_selection(focused)))
+        .when(is_selected, |d| {
+            d.bg(if smooth_selected {
+                theme::signal_tint()
+            } else {
+                theme::list_selection(focused)
+            })
+        })
         .when(!is_selected, |d| {
             d.group_hover(group.clone(), |s| s.bg(theme::wash()))
         })

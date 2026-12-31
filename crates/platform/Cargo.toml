@@ -51,6 +51,7 @@ crc32fast.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows-collections.workspace = true
 windows-core.workspace = true
+windows-numerics = "0.3"
 # Packaged apps' manifests, for which items their context menu commands are for (#278)
 quick-xml.workspace = true
 zip.workspace = true
@@ -62,16 +63,23 @@ features = [
     "ApplicationModel_DataTransfer",
     # PDF previews (Windows.Data.Pdf renders a page into an in-memory stream)
     "Data_Pdf",
+    # Smooth live-blur HostBackdrop + saturation backdrop (windows/smooth_glass.rs)
+    "Foundation",
+    "Graphics_Effects",
     # Skip background update downloads on a metered connection (ConnectionCost)
     "Networking_Connectivity",
     "Storage",
     "Storage_Streams",
+    "System",
+    "UI_Composition",
+    "UI_Composition_Desktop",
     # Blank disc check (IOCTL_CDROM_READ_TOC)
     "Win32_Devices_Cdrom",
     # Ejecting drives (SetupAPI, CM_Request_Device_EjectW)
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Foundation",
     "Win32_Globalization",
+    "Win32_Graphics_Direct2D",
     # Video in Quick Look: the video host's device on Arke's adapter and the textures it shares
     # (windows/video.rs)
     "Win32_Graphics_Direct3D",
@@ -136,6 +144,10 @@ features = [
     "Win32_System_Threading",
     "Win32_System_SystemInformation",
     "Win32_System_Variant",
+    # Smooth live-blur HostBackdrop + saturation backdrop (windows/smooth_glass.rs)
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Composition",
+    "Win32_System_WinRT_Graphics_Direct2D",
     # Drive types (DRIVE_REMOTE, DRIVE_REMOVABLE) for the Send to menu's drives
     "Win32_System_WindowsProgramming",
     # Which programs have a folder open (NtQueryInformationFile, FileProcessIdsUsingFileInformation)

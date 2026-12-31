@@ -69,6 +69,8 @@ pub mod share;
 pub mod shell_drop;
 pub mod shell_new;
 pub mod shell_notify;
+mod smooth_glass;
+pub use smooth_glass::set_smooth_glass;
 pub(crate) mod stuck_io;
 pub mod system_icons;
 pub mod system_report;

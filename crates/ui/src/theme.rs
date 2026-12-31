@@ -1794,8 +1794,8 @@ pub fn here_line() -> Rgba {
     clear()
 }
 
-/// Paper (list, preview): Smooth floating glass island under Acrylic (`white @ 6.5%` dark,
-/// `white @ 46%` light), translucent layer over Mica, solid surface otherwise.
+/// Paper (list, preview): near-clear Smooth glass island under Acrylic (`white @ 3.5%` dark,
+/// `white @ 36%` light) so the live-blurred wallpaper glows right through the file list.
 pub fn paper() -> Rgba {
     if white_paper() {
         return hex(WHITE);
@@ -1804,7 +1804,11 @@ pub fn paper() -> Rgba {
         return surface();
     }
     if acrylic() {
-        return glass_card();
+        return if is_dark() {
+            alpha(hex(0xffffff), 0.035)
+        } else {
+            alpha(hex(0xffffff), 0.36)
+        };
     }
     let base = paper_tint(2).unwrap_or_else(|| {
         hex(if is_dark() {
