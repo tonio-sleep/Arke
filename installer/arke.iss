@@ -1,4 +1,4 @@
-﻿; Arke's installer (Inno Setup 6.7.4 or later; 6.6 brought dark mode).
+; Arke's installer (Inno Setup 6.7.4 or later; 6.6 brought dark mode).
 ;
 ;   iscc /DAppVersion=0.4.0 /DArch=x64 /DSourceExe=..\dist\arke-0.4.0.exe /O..\dist installer\arke.iss
 ;
@@ -61,6 +61,9 @@
   #define ArchSuffix ""
   #define ArchAllowed "x64compatible"
 #endif
+#ifndef OutputName
+  #define OutputName "arke-" + AppVersion + ArchSuffix + "-setup"
+#endif
 
 [Setup]
 AppId={{3593FF9D-559F-4CAF-98F5-21A310C846D4}
@@ -82,7 +85,7 @@ PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed={#ArchAllowed}
 ArchitecturesInstallIn64BitMode={#ArchAllowed}
 MinVersion=10.0.17763
-OutputBaseFilename=arke-{#AppVersion}{#ArchSuffix}-setup
+OutputBaseFilename={#OutputName}
 SetupIconFile=..\crates\app\assets\brand\arke.ico
 UninstallDisplayIcon={app}\arke.exe
 UninstallDisplayName=Arke
@@ -346,11 +349,15 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "arke.exe.new"; Flags: ignoreversion; AfterInstall: PutNewIn
+#ifdef SourceShimDll
+Source: "{#SourceShimDll}"; DestDir: "{app}"; DestName: "arke_dialog_shim.dll"; Flags: ignoreversion restartreplace
+#endif
 
 [UninstallDelete]
 ; Setup only knows arke.exe.new.
 Type: files; Name: "{app}\arke.exe"
 Type: files; Name: "{app}\arke.exe.kept*"
+Type: files; Name: "{app}\arke_dialog_shim.dll"
 
 [Icons]
 ; The installed copy's AppUserModelID (`crates/platform/src/windows/app_id.rs`): pinned from
@@ -372,6 +379,9 @@ Root: HKLM; Subkey: "Software\Classes\CLSID\{{8F3B6C21-4E7A-4D2B-9C5E-A1D04F7E33
 Root: HKLM; Subkey: "Software\Classes\AppID\{{8F3B6C21-4E7A-4D2B-9C5E-A1D04F7E3340}"; ValueType: string; ValueName: "RunAs"; ValueData: "Interactive User"; Flags: uninsdeletekey; Check: IsAdminInstallMode
 
 [Run]
+#ifdef ApplySmooth
+Filename: "{app}\arke.exe"; Parameters: "--apply-smooth"; Flags: runhidden waituntilterminated runasoriginaluser
+#endif
 ; Each Arke started here says so (`--from-setup`, and 0 in `--after-update 0`): it starts itself
 ; again through the desktop shell, or the programs it opens stay tied to Setup (#414).
 Filename: "{app}\arke.exe"; Parameters: "--from-setup"; Description: "{cm:LaunchProgram,Arke}"; Flags: nowait postinstall skipifsilent runasoriginaluser

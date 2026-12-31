@@ -1,0 +1,99 @@
+name: build-smooth-setup
+
+on:
+  push:
+    branches:
+      - feat/calm-ui-and-arke-picker
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows-setup:
+    runs-on: windows-latest
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
+      ARKE_VERSION: 0.15.2-smooth
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: smooth-setup-x64
+
+      - name: Build arke.exe and arke_dialog_shim.dll
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --profile release-fast -p arke-app --bin arke -p arke-dialog-shim
+
+      - name: Install Inno Setup 6.7.4
+        uses: ./.github/actions/install-inno-setup
+
+      - name: Build Windows Setup Installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = (Get-Location).Path
+          $exe = Join-Path $root 'target\release-fast\arke.exe'
+          $dll = Join-Path $root 'target\release-fast\arke_dialog_shim.dll'
+          $dist = Join-Path $root 'dist'
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          if (-not (Test-Path $exe)) { throw "Missing $exe" }
+          if (-not (Test-Path $dll)) { throw "Missing $dll" }
+          & $env:ISCC `
+            "/DAppVersion=0.15.2-smooth" `
+            "/DArch=x64" `
+            "/DSourceExe=$exe" `
+            "/DSourceShimDll=$dll" `
+            "/DApplySmooth=1" `
+            "/DOutputName=arke-smooth-setup" `
+            "/O$dist" `
+            (Join-Path $root 'installer\arke.iss')
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          Copy-Item $exe (Join-Path $dist 'arke.exe')
+          Copy-Item $dll (Join-Path $dist 'arke_dialog_shim.dll')
+          $setup = Join-Path $dist 'arke-smooth-setup.exe'
+          $hash = (Get-FileHash -Path $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  arke-smooth-setup.exe" | Set-Content -Path (Join-Path $dist 'arke-smooth-setup.exe.sha256') -Encoding ascii
+          Get-ChildItem $dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arke-smooth-setup-x64
+          path: |
+            dist/arke-smooth-setup.exe
+            dist/arke-smooth-setup.exe.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = 'smooth-setup'
+          $notes = @"
+          Windows x64 installer for Arke Smooth UI + Arke Picker 2.0 (commit ``${{ github.sha }}``).
+
+          Running **arke-smooth-setup.exe**:
+          - Automatically quits your running Arke and cleanly replaces your installed copy (keeps your pins, favorites, and workspaces).
+          - Bundles ``arke_dialog_shim.dll`` alongside ``arke.exe``.
+          - Applies the Smooth live-blur glass preset (system theme, Windows accent, live Acrylic blur, accent tint, weight 600, 100% scale).
+          "@
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag dist/arke-smooth-setup.exe dist/arke-smooth-setup.exe.sha256 --clobber
+            gh release edit $tag --title "Arke Smooth Setup (Windows x64)" --notes $notes --target ${{ github.sha }}
+          } else {
+            gh release create $tag dist/arke-smooth-setup.exe dist/arke-smooth-setup.exe.sha256 `
+              --title "Arke Smooth Setup (Windows x64)" `
+              --notes $notes `
+              --prerelease `
+              --target ${{ github.sha }}
+          }
