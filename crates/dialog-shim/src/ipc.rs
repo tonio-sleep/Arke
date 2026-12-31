@@ -173,6 +173,13 @@ pub(crate) fn run_picker(
         let mut msg = MSG::default();
         // SAFETY: Standard Win32 STA message pump so the host app repaints cleanly while modal.
         while unsafe { PeekMessageW(&raw mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+            if msg.message == windows::Win32::UI::WindowsAndMessaging::WM_QUIT {
+                // SAFETY: Re-post WM_QUIT for the caller's outer loop after modal completion.
+                unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::PostQuitMessage(msg.wParam.0 as i32);
+                }
+                break;
+            }
             // SAFETY: Standard message translation for the dequeued message.
             let _ = unsafe { TranslateMessage(&raw const msg) };
             // SAFETY: Standard message dispatch for the dequeued message.

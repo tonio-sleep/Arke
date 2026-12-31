@@ -171,27 +171,39 @@ fn attach_and_center_on_owner(
     child_hwnd: HWND,
     owner_ref: WindowRef,
     center_on_owner: bool,
-) -> bool {
+) -> (bool, bool) {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
     };
+    use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetWindowLongPtrW, GetWindowRect, IsWindow, SWP_NOACTIVATE, SWP_NOSIZE,
-        SetWindowPos, WS_EX_TOPMOST,
+        GWL_EXSTYLE, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsWindow,
+        SWP_NOACTIVATE, SWP_NOSIZE, SetWindowPos, WS_EX_TOPMOST,
     };
 
     if owner_ref.raw() == 0 {
-        return false;
+        return (false, false);
     }
     let owner_hwnd = HWND(owner_ref.raw() as *mut core::ffi::c_void);
     // SAFETY: `IsWindow` validates the caller-provided owner HWND before use.
     if owner_hwnd == child_hwnd || !unsafe { IsWindow(Some(owner_hwnd)) }.as_bool() {
-        return false;
+        return (false, false);
     }
-    // SAFETY: Setting GWLP_HWNDPARENT on our own top-level picker HWND keeps Windows'
-    // Z-order manager pinning the picker above the requesting app's window.
-    let _ = unsafe { SetWindowLongPtrW(child_hwnd, GWLP_HWNDPARENT, owner_ref.raw()) };
+
+    // Only set GWLP_HWNDPARENT when owner belongs to the SAME UI thread.
+    // Cross-process/cross-thread GWLP_HWNDPARENT implicitly attaches two threads' Win32 input
+    // queues; when the host app disables its owner window during a modal Show(), cross-thread
+    // ownership corrupts keyboard focus and drops WM_KEYDOWN/WM_CHAR/Ctrl shortcuts.
+    // SAFETY: `owner_hwnd` was validated by `IsWindow`.
+    let owner_tid = unsafe { GetWindowThreadProcessId(owner_hwnd, None) };
+    // SAFETY: Plain Win32 thread ID query.
+    let cur_tid = unsafe { GetCurrentThreadId() };
+    let cross_thread = owner_tid != 0 && owner_tid != cur_tid;
+    if !cross_thread {
+        // SAFETY: Same-thread ownership on our own top-level picker HWND.
+        let _ = unsafe { SetWindowLongPtrW(child_hwnd, GWLP_HWNDPARENT, owner_ref.raw()) };
+    }
 
     // SAFETY: `owner_hwnd` was validated by `IsWindow`.
     let ex_style = unsafe { GetWindowLongPtrW(owner_hwnd, GWL_EXSTYLE) } as u32;
@@ -228,13 +240,15 @@ fn attach_and_center_on_owner(
                 unsafe { SetWindowPos(child_hwnd, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE) };
         }
     }
-    owner_topmost
+    (owner_topmost, cross_thread)
 }
 
-/// Parents the Arke Picker modal window to `owner` (when provided), centers it over `owner`'s
-/// bounds on the same monitor, and raises it decisively to the foreground above the requesting app.
+/// Centers the Arke Picker modal window over `owner` (when provided), raises it decisively above
+/// the requesting app, and gives it genuine Win32 foreground + keyboard focus (`SetActiveWindow`
+/// + `SetFocus`) without cross-thread `GWLP_HWNDPARENT` input-queue corruption.
 pub fn present_picker_window(child: WindowRef, owner: Option<WindowRef>, center_on_owner: bool) {
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{SetActiveWindow, SetFocus};
     use windows::Win32::UI::WindowsAndMessaging::{
         BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, HWND_NOTOPMOST,
         HWND_TOPMOST, IsWindow, SW_SHOWNORMAL, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
@@ -247,13 +261,13 @@ pub fn present_picker_window(child: WindowRef, owner: Option<WindowRef>, center_
         return;
     }
 
-    let owner_topmost = owner.is_some_and(|owner_ref| {
+    let (owner_topmost, cross_thread) = owner.map_or((false, false), |owner_ref| {
         attach_and_center_on_owner(child_hwnd, owner_ref, center_on_owner)
     });
 
-    // Ensure visible and pulse topmost so Windows reliably raises the picker above the caller,
-    // then drop back to normal z-order (unless the owner itself is topmost) while GWLP_HWNDPARENT
-    // keeps us strictly above the owner.
+    // Ensure visible and raise cleanly above the caller. For cross-process modal dialogs we keep
+    // HWND_TOPMOST so the picker can never slip behind its disabled host app while still owning a
+    // clean, independent Win32 keyboard input queue.
     // SAFETY: Validated `child_hwnd`.
     let _ = unsafe { ShowWindow(child_hwnd, SW_SHOWNORMAL) };
     // SAFETY: Validated `child_hwnd`.
@@ -268,7 +282,7 @@ pub fn present_picker_window(child: WindowRef, owner: Option<WindowRef>, center_
             SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
         )
     };
-    if !owner_topmost {
+    if !owner_topmost && !cross_thread {
         // SAFETY: Validated `child_hwnd`.
         let _ = unsafe {
             SetWindowPos(
@@ -285,7 +299,13 @@ pub fn present_picker_window(child: WindowRef, owner: Option<WindowRef>, center_
     // SAFETY: Validated `child_hwnd`.
     let _ = unsafe { BringWindowToTop(child_hwnd) };
     // SAFETY: Validated `child_hwnd`.
-    if !unsafe { SetForegroundWindow(child_hwnd) }.as_bool() {
+    let got_fg = unsafe { SetForegroundWindow(child_hwnd) }.as_bool();
+    if got_fg {
+        // SAFETY: Validated `child_hwnd` now owns foreground; explicitly establish keyboard focus.
+        let _ = unsafe { SetActiveWindow(child_hwnd) };
+        // SAFETY: Validated `child_hwnd`.
+        let _ = unsafe { SetFocus(Some(child_hwnd)) };
+    } else {
         // SAFETY: Plain Win32 foreground query.
         let fg = unsafe { GetForegroundWindow() };
         if !fg.0.is_null() && fg != child_hwnd {
@@ -294,14 +314,18 @@ pub fn present_picker_window(child: WindowRef, owner: Option<WindowRef>, center_
             // SAFETY: Plain Win32 thread ID query.
             let cur_tid = unsafe { GetCurrentThreadId() };
             if fg_tid != 0 && fg_tid != cur_tid {
-                // SAFETY: Paired attach/detach around foreground handoff.
+                // SAFETY: Paired attach/detach strictly around foreground + keyboard focus handoff.
                 let attached = unsafe { AttachThreadInput(fg_tid, cur_tid, true) }.as_bool();
                 // SAFETY: Validated `child_hwnd`.
                 let _ = unsafe { BringWindowToTop(child_hwnd) };
                 // SAFETY: Validated `child_hwnd`.
                 let _ = unsafe { SetForegroundWindow(child_hwnd) };
+                // SAFETY: Validated `child_hwnd`.
+                let _ = unsafe { SetActiveWindow(child_hwnd) };
+                // SAFETY: Validated `child_hwnd`.
+                let _ = unsafe { SetFocus(Some(child_hwnd)) };
                 if attached {
-                    // SAFETY: Releases the temporary thread input attachment.
+                    // SAFETY: Releases the temporary thread input attachment immediately.
                     let _ = unsafe { AttachThreadInput(fg_tid, cur_tid, false) };
                 }
             }

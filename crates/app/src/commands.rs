@@ -986,6 +986,7 @@ fn bind_fixed(cx: &mut App) {
     crate::explorer::bind_keys(cx);
     crate::workspace::bind_keys(cx);
     crate::palette::bind_keys(cx);
+    crate::picker::bind_keys(cx);
 }
 
 /// What `key` is with the right Alt where that is AltGr, which presses Ctrl as well, if it is to

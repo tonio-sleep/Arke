@@ -28,7 +28,7 @@ fn picker_fs() -> Arc<FakeFs> {
             file("photo.png", 40),
         ],
     );
-    fs.insert_dir(r"C:\work\sub", vec![file("deep.txt", 5)]);
+    fs.insert_dir(Path::new(r"C:\work").join("sub"), vec![file("deep.txt", 5)]);
     fs.insert_dir(r"C:\empty", vec![]);
     fs
 }
@@ -47,6 +47,7 @@ fn setup_picker<'a>(
     crate::text_input::set_edit_labels(crate::cli::edit_label);
     cx.executor().allow_parking();
     cx.update(|cx| {
+        crate::text_input::bind_keys(cx);
         crate::picker::bind_keys(cx);
     });
     let reply_slot: Rc<RefCell<Option<PickerReply>>> = Rc::new(RefCell::new(None));
@@ -87,7 +88,7 @@ fn open_file_filters_and_confirms_selection(cx: &mut TestAppContext) {
     };
     let (view, reply_slot, vcx) = setup_picker(cx, picker_fs(), req);
 
-    let names = view.read_with(vcx, |this, _| this.visible_names());
+    let names = view.read_with(vcx, |this, cx| this.visible_names(cx));
     assert!(names.contains(&"sub".to_owned()), "folders stay visible");
     assert!(names.contains(&"alpha.txt".to_owned()));
     assert!(names.contains(&"notes.md".to_owned()));
@@ -259,7 +260,7 @@ fn live_filter_narrows_visible_entries(cx: &mut TestAppContext) {
     vcx.run_until_parked();
 
     assert_eq!(
-        view.read_with(vcx, |this, _| this.visible_names()),
+        view.read_with(vcx, |this, cx| this.visible_names(cx)),
         vec!["notes.md".to_owned()]
     );
 }
@@ -275,7 +276,7 @@ fn sorting_reorders_entries_by_size_and_name(cx: &mut TestAppContext) {
 
     // Default: Name ascending with folders first.
     assert_eq!(
-        view.read_with(vcx, |this, _| this.visible_names()),
+        view.read_with(vcx, |this, cx| this.visible_names(cx)),
         vec!["sub", "alpha.txt", "beta.txt", "notes.md", "photo.png"]
     );
 
@@ -288,7 +289,7 @@ fn sorting_reorders_entries_by_size_and_name(cx: &mut TestAppContext) {
     assert_eq!(spec.column, SortColumn::Size);
     assert!(!spec.ascending);
     assert_eq!(
-        view.read_with(vcx, |this, _| this.visible_names()),
+        view.read_with(vcx, |this, cx| this.visible_names(cx)),
         vec!["sub", "photo.png", "notes.md", "beta.txt", "alpha.txt"]
     );
 
@@ -299,7 +300,7 @@ fn sorting_reorders_entries_by_size_and_name(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert!(view.read_with(vcx, |this, _| this.sort_spec().ascending));
     assert_eq!(
-        view.read_with(vcx, |this, _| this.visible_names()),
+        view.read_with(vcx, |this, cx| this.visible_names(cx)),
         vec!["sub", "alpha.txt", "beta.txt", "notes.md", "photo.png"]
     );
 
@@ -310,7 +311,7 @@ fn sorting_reorders_entries_by_size_and_name(cx: &mut TestAppContext) {
     });
     vcx.run_until_parked();
     assert_eq!(
-        view.read_with(vcx, |this, _| this.visible_names()),
+        view.read_with(vcx, |this, cx| this.visible_names(cx)),
         vec!["sub", "photo.png", "notes.md", "beta.txt", "alpha.txt"]
     );
 }
@@ -540,4 +541,132 @@ fn smooth_wheel_scroll_interpolates_without_panicking(cx: &mut TestAppContext) {
         );
     }
     assert_eq!(scroll_handle.offset().y, px(0.));
+}
+
+#[gpui::test]
+fn typing_and_ctrl_commands_work_in_picker_inputs_without_list_collision(cx: &mut TestAppContext) {
+    let req = PickerRequest {
+        mode: PickerMode::OpenFile,
+        start_dir: Some(PathBuf::from(r"C:\work")),
+        multiple: true,
+        ..PickerRequest::default()
+    };
+    let (view, _reply_slot, vcx) = setup_picker(cx, picker_fs(), req);
+
+    // 1. Ctrl+F focuses the search box; typing + Backspace + Ctrl+A + Backspace must edit the
+    // search box cleanly instead of navigating up or selecting all files.
+    vcx.simulate_keystrokes("ctrl-f");
+    vcx.simulate_input("alpha");
+    vcx.run_until_parked();
+    let filter_input = view.read_with(vcx, |this, _| this.filter_input_entity());
+    assert_eq!(
+        filter_input.read_with(vcx, |input, _| input.text().to_owned()),
+        "alpha"
+    );
+    assert_eq!(
+        view.read_with(vcx, |this, cx| this.visible_names(cx)),
+        vec!["alpha.txt".to_owned()]
+    );
+
+    vcx.simulate_keystrokes("backspace");
+    vcx.run_until_parked();
+    assert_eq!(
+        filter_input.read_with(vcx, |input, _| input.text().to_owned()),
+        "alph",
+        "Backspace in filter box must delete a character, not navigate up"
+    );
+
+    vcx.simulate_keystrokes("ctrl-a backspace");
+    vcx.run_until_parked();
+    assert_eq!(
+        filter_input.read_with(vcx, |input, _| input.text().to_owned()),
+        "",
+        "Ctrl+A + Backspace in filter box must clear text, not select all files"
+    );
+
+    // 2. Ctrl+L opens inline path edit with all text selected; typing replaces path and Escape
+    // cancels back to breadcrumbs.
+    vcx.simulate_keystrokes("ctrl-l");
+    vcx.run_until_parked();
+    assert!(view.read_with(vcx, |this, _| this.is_editing_path()));
+    let path_input = view.read_with(vcx, |this, _| this.path_input_entity());
+    assert_eq!(
+        path_input.read_with(vcx, |input, _| input.text().to_owned()),
+        r"C:\work"
+    );
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(!view.read_with(vcx, |this, _| this.is_editing_path()));
+}
+
+#[gpui::test]
+fn deep_search_finds_files_in_subfolders_and_confirms(cx: &mut TestAppContext) {
+    let req = PickerRequest {
+        mode: PickerMode::OpenFile,
+        start_dir: Some(PathBuf::from(r"C:\work")),
+        ..PickerRequest::default()
+    };
+    let (view, reply_slot, vcx) = setup_picker(cx, picker_fs(), req);
+
+    // Enable recursive Deep Search and search for a file nested inside `C:\work\sub\deep.txt`.
+    view.update(vcx, |this, cx| {
+        this.set_deep_search(true, cx);
+        this.set_filter_query("deep", cx);
+    });
+
+    wait(vcx, "deep search finds nested file", |cx| {
+        view.read_with(cx, |this, cx| {
+            !this.is_deep_searching(cx) && this.visible_names(cx).contains(&"deep.txt".to_owned())
+        })
+    });
+
+    vcx.dispatch_action(PickerConfirm);
+    vcx.run_until_parked();
+
+    let reply = reply_slot
+        .borrow()
+        .clone()
+        .expect("deep search confirm produces PickerReply");
+    assert!(reply.ok);
+    assert_eq!(
+        reply.paths,
+        vec![Path::new(r"C:\work").join("sub").join("deep.txt")]
+    );
+}
+
+#[gpui::test]
+fn smart_query_syntax_filters_by_extension_kind_and_exclusion(cx: &mut TestAppContext) {
+    let req = PickerRequest {
+        mode: PickerMode::OpenFile,
+        start_dir: Some(PathBuf::from(r"C:\work")),
+        ..PickerRequest::default()
+    };
+    let (view, _reply_slot, vcx) = setup_picker(cx, picker_fs(), req);
+
+    // Extension + exclusion token: `ext:txt -beta` matches only `alpha.txt`.
+    view.update(vcx, |this, cx| this.set_filter_query("ext:txt -beta", cx));
+    vcx.run_until_parked();
+    assert_eq!(
+        view.read_with(vcx, |this, cx| this.visible_names(cx)),
+        vec!["alpha.txt".to_owned()]
+    );
+
+    // Kind token: `type:image` matches only `photo.png`.
+    view.update(vcx, |this, cx| this.set_filter_query("type:image", cx));
+    vcx.run_until_parked();
+    assert_eq!(
+        view.read_with(vcx, |this, cx| this.visible_names(cx)),
+        vec!["photo.png".to_owned()]
+    );
+
+    // Quick kind pill: `Images` filters without any query text.
+    view.update(vcx, |this, cx| {
+        this.set_filter_query("", cx);
+        this.set_kind_filter(crate::picker::PickerKindFilter::Images, cx);
+    });
+    vcx.run_until_parked();
+    assert_eq!(
+        view.read_with(vcx, |this, cx| this.visible_names(cx)),
+        vec!["photo.png".to_owned()]
+    );
 }

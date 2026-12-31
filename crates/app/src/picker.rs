@@ -23,11 +23,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use arke_core::dialog_shim::{LAST_DIRS_FILE, PickerMode, PickerReply, PickerRequest};
-use arke_core::{DirService, Entry, Gen, IoEvent, ListOptions, SortColumn, SortSpec};
+use arke_core::filetype::{FileKind, file_kind};
+use arke_core::{
+    DirService, Entry, Gen, IoEvent, ListOptions, SearchHit, SearchResults, SearchService,
+    SortColumn, SortSpec,
+};
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, KeyBinding,
-    ScrollStrategy, Subscription, TitlebarOptions, UniformListScrollHandle, Window, WindowBounds,
-    WindowHandle, WindowOptions, actions, size,
+    App, AppContext as _, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable,
+    KeyBinding, ScrollStrategy, Subscription, TitlebarOptions, UniformListScrollHandle, Window,
+    WindowBounds, WindowHandle, WindowOptions, actions, size,
 };
 use serde::{Deserialize, Serialize};
 
@@ -61,6 +65,11 @@ actions!(
         PickerRefresh,
         PickerEditPath,
         PickerFocusFilter,
+        PickerToggleDeepSearch,
+        PickerToggleHidden,
+        PickerViewDetails,
+        PickerViewGrid,
+        PickerCopyPath,
         PickerNewFolder,
         PickerSelectAll,
         PickerTogglePreview,
@@ -69,38 +78,54 @@ actions!(
     ]
 );
 
-const CONTEXT: &str = "ArkePicker";
+pub(super) const CONTEXT: &str = "ArkePicker";
+pub(super) const LIST_CONTEXT: &str = "ArkePickerList";
 const PAGE_STEP: usize = 12;
 pub(super) const GRID_COLS: usize = 4;
 
 /// Registers keyboard shortcuts for the Arke Picker modal window.
+///
+/// Global picker shortcuts live in [`CONTEXT`] (`"ArkePicker"`) and avoid colliding with
+/// `TextInput` editing keys. List-navigation/editing keys (`backspace`, `left`, `right`, `home`,
+/// `end`, `enter`, `ctrl-a`, `ctrl-c`) live exclusively in [`LIST_CONTEXT`] (`"ArkePickerList"`)
+/// so typing and all `Ctrl` text commands always work cleanly inside every picker text box.
 pub(crate) fn bind_keys(cx: &mut App) {
-    let ctx = Some(CONTEXT);
+    let root = Some(CONTEXT);
+    let list = Some(LIST_CONTEXT);
     cx.bind_keys([
-        KeyBinding::new("up", PickerMoveUp, ctx),
-        KeyBinding::new("down", PickerMoveDown, ctx),
-        KeyBinding::new("left", PickerMoveLeft, ctx),
-        KeyBinding::new("shift-up", PickerExtendUp, ctx),
-        KeyBinding::new("shift-down", PickerExtendDown, ctx),
-        KeyBinding::new("home", PickerMoveHome, ctx),
-        KeyBinding::new("end", PickerMoveEnd, ctx),
-        KeyBinding::new("pageup", PickerPageUp, ctx),
-        KeyBinding::new("pagedown", PickerPageDown, ctx),
-        KeyBinding::new("enter", PickerEnter, ctx),
-        KeyBinding::new("ctrl-enter", PickerConfirm, ctx),
-        KeyBinding::new("right", PickerOpenSelectedFolder, ctx),
-        KeyBinding::new("backspace", PickerGoUp, ctx),
-        KeyBinding::new("alt-up", PickerGoUp, ctx),
-        KeyBinding::new("alt-left", PickerBack, ctx),
-        KeyBinding::new("alt-right", PickerForward, ctx),
-        KeyBinding::new("f5", PickerRefresh, ctx),
-        KeyBinding::new("ctrl-l", PickerEditPath, ctx),
-        KeyBinding::new("alt-d", PickerEditPath, ctx),
-        KeyBinding::new("ctrl-f", PickerFocusFilter, ctx),
-        KeyBinding::new("ctrl-shift-n", PickerNewFolder, ctx),
-        KeyBinding::new("ctrl-a", PickerSelectAll, ctx),
-        KeyBinding::new("alt-p", PickerTogglePreview, ctx),
-        KeyBinding::new("escape", PickerCancel, ctx),
+        // Global picker shortcuts (safe alongside focused TextInputs).
+        KeyBinding::new("up", PickerMoveUp, root),
+        KeyBinding::new("down", PickerMoveDown, root),
+        KeyBinding::new("pageup", PickerPageUp, root),
+        KeyBinding::new("pagedown", PickerPageDown, root),
+        KeyBinding::new("ctrl-enter", PickerConfirm, root),
+        KeyBinding::new("alt-up", PickerGoUp, root),
+        KeyBinding::new("alt-left", PickerBack, root),
+        KeyBinding::new("alt-right", PickerForward, root),
+        KeyBinding::new("f5", PickerRefresh, root),
+        KeyBinding::new("ctrl-l", PickerEditPath, root),
+        KeyBinding::new("alt-d", PickerEditPath, root),
+        KeyBinding::new("f4", PickerEditPath, root),
+        KeyBinding::new("ctrl-f", PickerFocusFilter, root),
+        KeyBinding::new("ctrl-k", PickerToggleDeepSearch, root),
+        KeyBinding::new("ctrl-shift-n", PickerNewFolder, root),
+        KeyBinding::new("ctrl-h", PickerToggleHidden, root),
+        KeyBinding::new("alt-p", PickerTogglePreview, root),
+        KeyBinding::new("ctrl-1", PickerViewDetails, root),
+        KeyBinding::new("ctrl-2", PickerViewGrid, root),
+        KeyBinding::new("ctrl-shift-c", PickerCopyPath, root),
+        KeyBinding::new("escape", PickerCancel, root),
+        // File-list-only shortcuts (never steal Backspace/Ctrl+A/Ctrl+C/arrows/Enter from inputs).
+        KeyBinding::new("left", PickerMoveLeft, list),
+        KeyBinding::new("right", PickerOpenSelectedFolder, list),
+        KeyBinding::new("shift-up", PickerExtendUp, list),
+        KeyBinding::new("shift-down", PickerExtendDown, list),
+        KeyBinding::new("home", PickerMoveHome, list),
+        KeyBinding::new("end", PickerMoveEnd, list),
+        KeyBinding::new("enter", PickerEnter, list),
+        KeyBinding::new("backspace", PickerGoUp, list),
+        KeyBinding::new("ctrl-a", PickerSelectAll, list),
+        KeyBinding::new("ctrl-c", PickerCopyPath, list),
     ]);
 }
 
@@ -111,6 +136,79 @@ pub(crate) enum PickerViewMode {
     #[default]
     Details,
     Grid,
+}
+
+/// Quick one-click kind filter pills shown during search / deep search.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PickerKindFilter {
+    #[default]
+    All,
+    Folders,
+    Images,
+    Videos,
+    Audio,
+    Documents,
+    Code,
+    Archives,
+}
+
+impl PickerKindFilter {
+    pub(super) const ALL: [Self; 8] = [
+        Self::All,
+        Self::Folders,
+        Self::Images,
+        Self::Videos,
+        Self::Audio,
+        Self::Documents,
+        Self::Code,
+        Self::Archives,
+    ];
+
+    pub(super) const fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Folders => "Folders",
+            Self::Images => "Images",
+            Self::Videos => "Videos",
+            Self::Audio => "Audio",
+            Self::Documents => "Docs",
+            Self::Code => "Code",
+            Self::Archives => "Archives",
+        }
+    }
+
+    pub(super) fn matches(self, entry: &Entry) -> bool {
+        match self {
+            Self::All => true,
+            Self::Folders => entry.is_dir_like(),
+            Self::Images => !entry.is_dir_like() && matches!(file_kind(entry), FileKind::Image),
+            Self::Videos => !entry.is_dir_like() && matches!(file_kind(entry), FileKind::Video),
+            Self::Audio => !entry.is_dir_like() && matches!(file_kind(entry), FileKind::Audio),
+            Self::Documents => {
+                !entry.is_dir_like()
+                    && matches!(
+                        file_kind(entry),
+                        FileKind::Document
+                            | FileKind::Pdf
+                            | FileKind::Spreadsheet
+                            | FileKind::Presentation
+                    )
+            }
+            Self::Code => {
+                !entry.is_dir_like() && matches!(file_kind(entry), FileKind::Code | FileKind::Text)
+            }
+            Self::Archives => !entry.is_dir_like() && matches!(file_kind(entry), FileKind::Archive),
+        }
+    }
+}
+
+/// Unified view over either a normal folder entry or a recursive Deep Search hit.
+pub(super) struct PickerItem<'a> {
+    pub(super) entry: &'a Entry,
+    pub(super) full_path: PathBuf,
+    pub(super) parent_dir: PathBuf,
+    pub(super) rel_dir: Option<String>,
+    pub(super) snippet: Option<&'a str>,
 }
 
 /// Callback invoked at most once when the picker finishes (confirmed, cancelled, or window closed).
@@ -149,6 +247,7 @@ pub(crate) struct PickerView {
     pub(super) services: Services,
     pub(super) media: Entity<MediaStore>,
     pub(super) dir_service: DirService,
+    pub(super) search_service: SearchService,
     pub(super) current_dir: PathBuf,
     pub(super) entries: Arc<Vec<Entry>>,
     pub(super) back_stack: Vec<PathBuf>,
@@ -157,13 +256,26 @@ pub(crate) struct PickerView {
     pub(super) loading: bool,
     pub(super) load_error: Option<String>,
     pub(super) status_error: Option<String>,
+    pub(super) status_notice: Option<String>,
     /// Filtered indices into `self.entries` matching search query + active file filter.
     pub(super) visible: Vec<usize>,
-    /// Cursor index into `self.visible`.
+    /// Whether recursive subfolder Deep Search is enabled in the search bar.
+    pub(super) deep_search: bool,
+    /// Generation of the active recursive Deep Search query.
+    pub(super) deep_gen: Gen,
+    /// Root & hidden flag currently being walked by `search_service`.
+    pub(super) deep_root: Option<(PathBuf, bool)>,
+    /// Latest raw streaming snapshot from `search_service`.
+    pub(super) deep_results: Option<SearchResults>,
+    /// Filtered deep-search hits respecting folder-only mode, dialog file filters, and kind chip.
+    pub(super) deep_hits: Vec<Arc<SearchHit>>,
+    /// Active quick kind filter pill (`All`, `Folders`, `Images`, `Videos`, `Docs`, `Code`, ...).
+    pub(super) kind_filter: PickerKindFilter,
+    /// Cursor index into the active list (`self.deep_hits` when deep search has a query, else `self.visible`).
     pub(super) cursor: Option<usize>,
-    /// Anchor index into `self.visible` for Shift-range selection.
+    /// Anchor index into the active list for Shift-range selection.
     pub(super) anchor: Option<usize>,
-    /// Selected indices into `self.visible`.
+    /// Selected indices into the active list.
     pub(super) selected: HashSet<usize>,
     /// Active 0-based filter index into `self.request.filters`.
     pub(super) active_filter: usize,
@@ -210,6 +322,7 @@ impl Focusable for PickerView {
 
 impl Drop for PickerView {
     fn drop(&mut self) {
+        self.search_service.stop();
         if !self.finished.swap(true, Ordering::AcqRel)
             && let Some(done) = self.done.take()
         {
@@ -227,7 +340,6 @@ pub(crate) fn open(
     on_done: impl FnOnce(PickerReply) + 'static,
     cx: &mut App,
 ) -> Option<WindowHandle<PickerView>> {
-    bind_keys(cx);
     let title = default_title(&request);
     let owner_ref = request
         .owner_hwnd
@@ -247,9 +359,9 @@ pub(crate) fn open(
     } else {
         gpui::WindowBackgroundAppearance::Opaque
     };
-    let width = theme::scaled_px(1040.);
-    let height = theme::scaled_px(680.);
-    let min_w = theme::scaled_px(720.);
+    let width = theme::scaled_px(1080.);
+    let height = theme::scaled_px(700.);
+    let min_w = theme::scaled_px(740.);
     let min_h = theme::scaled_px(480.);
     let bounds = Bounds::centered(None, size(width, height), cx);
 
@@ -274,24 +386,29 @@ pub(crate) fn open(
             crate::workspace::apply_theme(window, cx);
             if let Some(child_ref) = window_ref(window) {
                 crate::platform::sys::label_app_window(child_ref);
-                crate::platform::sys::present_picker_window(child_ref, owner_ref, true);
-                window.on_next_frame(move |window, _| {
-                    if let Some(live_ref) = window_ref(window) {
-                        crate::platform::sys::present_picker_window(live_ref, owner_ref, false);
-                    }
-                });
             }
             let cb = done_for_window.borrow_mut().take();
-            cx.new(|cx| PickerView::new(services, request, persist_last_dir, cb, window, cx))
+            let view =
+                cx.new(|cx| PickerView::new(services, request, persist_last_dir, cb, window, cx));
+            // If Windows didn't activate the window on first show, assert foreground + focus once.
+            window.on_next_frame(move |window, _| {
+                if !window.is_window_active()
+                    && let Some(live_ref) = window_ref(window)
+                {
+                    crate::platform::sys::present_picker_window(live_ref, owner_ref, false);
+                }
+            });
+            view
         },
     );
     match opened {
         Ok(handle) => {
             cx.activate(true);
-            let _ = handle.update(cx, |_, window, _| {
+            let _ = handle.update(cx, |view, window, cx| {
                 if let Some(child_ref) = window_ref(window) {
                     crate::platform::sys::present_picker_window(child_ref, owner_ref, true);
                 }
+                view.focus_initial(window, cx);
             });
             Some(handle)
         }
@@ -315,6 +432,7 @@ pub(crate) fn open(
 /// standalone dialogs open as fast as possible.
 pub(crate) fn run_standalone(request: PickerRequest) -> PickerReply {
     crate::crashlog::init();
+    crate::text_input::set_edit_labels(crate::cli::edit_label);
     crate::platform::sys::take_taskbar_identity();
     crate::platform::sys::refresh_ui_settings();
     rust_i18n::set_locale(&crate::platform::sys::ui_locale());
@@ -328,6 +446,10 @@ pub(crate) fn run_standalone(request: PickerRequest) -> PickerReply {
     app.run(move |cx: &mut App| {
         crate::platform::sys::sync_ui_settings(cx);
         let _store = SettingsStore::init(crate::settings::default_path(), cx);
+        // Bind TextInput editing shortcuts (Backspace, Delete, arrows, Ctrl+A/C/V/X/Z, Enter,
+        // Escape) BEFORE picker shortcuts so every input box works identically to main Arke.
+        crate::text_input::bind_keys(cx);
+        bind_keys(cx);
         let services = Services {
             fs: Arc::new(arke_core::RealFs),
             shell: Arc::new(crate::platform::SystemShell),
@@ -427,13 +549,14 @@ impl PickerView {
 
         let list_focus = cx.focus_handle();
         let path_input = cx.new(|cx| TextInput::new("Enter path...", cx));
-        let filter_input = cx.new(|cx| TextInput::new("Type to filter...", cx));
+        let filter_input = cx.new(|cx| TextInput::new("Search files or deep search...", cx));
         let name_input = cx.new(|cx| {
             let mut input = TextInput::new("File name", cx);
             if let Some(default_name) = request.default_name.as_deref()
                 && !default_name.is_empty()
             {
                 input.set_text(default_name, cx);
+                select_filename_stem(&mut input, default_name, cx);
             }
             input
         });
@@ -445,6 +568,14 @@ impl PickerView {
             Arc::new(move |event| {
                 let _ = io_tx.send(event);
             }),
+        );
+        let (search_tx, search_rx) = flume::unbounded::<SearchResults>();
+        let search_service = SearchService::with_index(
+            Arc::clone(&services.fs),
+            Arc::new(move |results| {
+                let _ = search_tx.send(results);
+            }),
+            Some(Arc::new(crate::global_search::indexed_tree)),
         );
         let media = MediaStore::global(&services, cx);
 
@@ -478,6 +609,7 @@ impl PickerView {
             services,
             media,
             dir_service,
+            search_service,
             current_dir: initial_dir.clone(),
             entries: Arc::new(Vec::new()),
             back_stack: Vec::new(),
@@ -486,7 +618,14 @@ impl PickerView {
             loading: true,
             load_error: None,
             status_error: None,
+            status_notice: None,
             visible: Vec::new(),
+            deep_search: false,
+            deep_gen: Gen::default(),
+            deep_root: None,
+            deep_results: None,
+            deep_hits: Vec::new(),
+            kind_filter: PickerKindFilter::All,
             cursor: None,
             anchor: None,
             selected: HashSet::new(),
@@ -530,6 +669,19 @@ impl PickerView {
         })
         .detach();
 
+        // Drain recursive Deep Search snapshots reactively.
+        cx.spawn(async move |entity, cx| {
+            while let Ok(results) = search_rx.recv_async().await {
+                if entity
+                    .update(cx, |this, cx| this.on_search_results(results, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+
         // Load OS known places & drives on a background thread.
         let shell = Arc::clone(&this.services.shell);
         let places_task = crate::ask::on_thread("picker-places", move || shell.load_places());
@@ -562,14 +714,17 @@ impl PickerView {
         .detach();
 
         this.load_dir(initial_dir, PickerNav::Replace, cx);
+        this.focus_initial(window, cx);
+        this
+    }
 
-        if this.request.mode.is_save() {
-            let focus = this.name_input.read(cx).focus_handle(cx);
+    pub(super) fn focus_initial(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.request.mode.is_save() {
+            let focus = self.name_input.read(cx).focus_handle(cx);
             window.focus(&focus, cx);
         } else {
-            window.focus(&this.list_focus, cx);
+            window.focus(&self.list_focus, cx);
         }
-        this
     }
 
     /// Navigates to `dir` asynchronously via `DirService`.
@@ -578,8 +733,12 @@ impl PickerView {
         self.creating_folder = false;
         self.overwrite = None;
         self.status_error = None;
+        self.status_notice = None;
         self.filter_menu_open = false;
         self.sort_menu_open = false;
+        self.stop_deep_search();
+        self.deep_search = false;
+        self.kind_filter = PickerKindFilter::All;
         self.filter_input
             .update(cx, |input, cx| input.set_text("", cx));
         self.load_dir(dir, kind, cx);
@@ -613,12 +772,15 @@ impl PickerView {
         self.apply_sort(cx);
     }
 
-    /// Toggles showing hidden files in the picker and reloads the current folder.
+    /// Toggles showing hidden files in the picker and reloads the current folder (and deep search).
     pub(super) fn toggle_show_hidden(&mut self, cx: &mut Context<Self>) {
         self.show_hidden = !self.show_hidden;
         self.sort_menu_open = false;
         let dir = self.current_dir.clone();
         self.load_dir(dir, PickerNav::Replace, cx);
+        if self.deep_search {
+            self.trigger_deep_search(cx);
+        }
     }
 
     /// Short display label for the currently active sort column.
@@ -653,21 +815,247 @@ impl PickerView {
         cx.notify();
     }
 
-    /// Number of virtualized rows rendered by `uniform_list` (1 item per row in Details,
-    /// `GRID_COLS` tiles per row in Grid).
-    pub(super) const fn list_row_count(&self) -> usize {
-        match self.view_mode {
-            PickerViewMode::Details => self.visible.len(),
-            PickerViewMode::Grid => self.visible.len().div_ceil(GRID_COLS),
+    /// Focuses the search/filter input and selects any existing query so typing immediately
+    /// replaces it.
+    pub(super) fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sort_menu_open = false;
+        self.filter_menu_open = false;
+        self.filter_input
+            .update(cx, |input, cx| input.select_all_text(cx));
+        let focus = self.filter_input.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    /// Toggles recursive subfolder Deep Search (`Ctrl+K` or Deep chip) and focuses the search box.
+    pub(super) fn toggle_deep_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_deep_search(!self.deep_search, cx);
+        self.focus_filter(window, cx);
+    }
+
+    /// Enables or disables recursive subfolder Deep Search.
+    pub(crate) fn set_deep_search(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.deep_search == on {
+            return;
+        }
+        self.deep_search = on;
+        self.status_error = None;
+        self.status_notice = None;
+        if on {
+            self.trigger_deep_search(cx);
+        } else {
+            self.stop_deep_search();
+            self.rebuild_visible(cx);
+        }
+        cx.notify();
+    }
+
+    /// Updates the quick kind filter chip (`All`, `Folders`, `Images`, `Videos`, `Docs`, `Code`...).
+    pub(crate) fn set_kind_filter(&mut self, kind: PickerKindFilter, cx: &mut Context<Self>) {
+        if self.kind_filter == kind {
+            return;
+        }
+        self.kind_filter = kind;
+        if self.is_deep_active(cx) {
+            self.rebuild_deep_hits(cx);
+        } else {
+            self.rebuild_visible(cx);
+        }
+        cx.notify();
+    }
+
+    /// Whether recursive Deep Search is currently displaying subfolder results (Deep mode is on
+    /// and the search box has a non-empty query).
+    pub(super) fn is_deep_active(&self, cx: &App) -> bool {
+        self.deep_search && !self.filter_input.read(cx).text().trim().is_empty()
+    }
+
+    /// Whether Deep Search is actively scanning folders in the background.
+    pub(super) fn is_deep_scanning(&self, cx: &App) -> bool {
+        self.is_deep_active(cx) && self.deep_results.as_ref().is_none_or(|r| r.searching)
+    }
+
+    fn stop_deep_search(&mut self) {
+        self.search_service.stop();
+        self.deep_root = None;
+        self.deep_results = None;
+        self.deep_hits.clear();
+    }
+
+    fn trigger_deep_search(&mut self, cx: &mut Context<Self>) {
+        let raw = self.filter_input.read(cx).text().trim().to_owned();
+        if raw.is_empty() {
+            self.deep_results = None;
+            self.deep_hits.clear();
+            self.rebuild_visible(cx);
+            cx.notify();
+            return;
+        }
+        let clock = crate::platform::sys::clock();
+        let mut query = arke_core::index_query::Query::parse(&raw, clock);
+        query.names = arke_core::index_query::NameMatch::Similar;
+        let root = self.current_dir.clone();
+        let key = (root.clone(), self.show_hidden);
+        let listing = (!self.loading).then(|| Arc::clone(&self.entries));
+        if self.deep_root.as_ref() == Some(&key) {
+            self.deep_gen = self.search_service.set_listed(query, listing);
+        } else {
+            self.deep_gen =
+                self.search_service
+                    .start_listed(root, self.show_hidden, query, listing);
+            self.deep_root = Some(key);
+        }
+        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        cx.notify();
+    }
+
+    fn on_search_results(&mut self, results: SearchResults, cx: &mut Context<Self>) {
+        if !self.deep_search || results.generation != self.deep_gen {
+            return;
+        }
+        self.deep_results = Some(results);
+        self.rebuild_deep_hits(cx);
+        cx.notify();
+    }
+
+    fn rebuild_deep_hits(&mut self, _cx: &App) {
+        let Some(results) = &self.deep_results else {
+            self.deep_hits.clear();
+            self.cursor = None;
+            self.anchor = None;
+            self.selected.clear();
+            return;
+        };
+        let filter = self.request.filters.get(self.active_filter);
+        let folder_only = self.request.mode.is_folder();
+        let kind_filter = self.kind_filter;
+
+        let prev_rel = self
+            .cursor
+            .and_then(|vis| self.deep_hits.get(vis))
+            .map(|h| Arc::clone(&h.rel));
+
+        let mut next: Vec<Arc<SearchHit>> = Vec::with_capacity(results.hits.len());
+        for hit in results.hits.iter() {
+            let entry = &hit.entry;
+            if folder_only && !entry.is_dir_like() {
+                continue;
+            }
+            if !entry.is_dir_like()
+                && let Some(filter) = filter
+                && !filter.matches_file_name(&entry.name)
+            {
+                continue;
+            }
+            if !kind_filter.matches(entry) {
+                continue;
+            }
+            next.push(Arc::clone(hit));
+        }
+
+        let next_cursor = prev_rel
+            .and_then(|rel| next.iter().position(|h| h.rel == rel))
+            .or_else(|| (!next.is_empty()).then_some(0));
+
+        self.deep_hits = next;
+        self.cursor = next_cursor;
+        self.selected.clear();
+        if let Some(c) = next_cursor {
+            self.selected.insert(c);
+            self.anchor = Some(c);
+        } else {
+            self.anchor = None;
         }
     }
 
-    /// Maps an item index in `self.visible` to its virtualized row index in `uniform_list`.
+    /// Total number of currently displayed items (Deep Search hits or filtered current folder).
+    pub(super) fn item_count(&self, cx: &App) -> usize {
+        if self.is_deep_active(cx) {
+            self.deep_hits.len()
+        } else {
+            self.visible.len()
+        }
+    }
+
+    /// Number of virtualized rows rendered by `uniform_list` (1 item per row in Details,
+    /// `GRID_COLS` tiles per row in Grid).
+    pub(super) fn list_row_count(&self, cx: &App) -> usize {
+        let count = self.item_count(cx);
+        match self.view_mode {
+            PickerViewMode::Details => count,
+            PickerViewMode::Grid => count.div_ceil(GRID_COLS),
+        }
+    }
+
+    /// Maps an item index to its virtualized row index in `uniform_list`.
     pub(super) const fn scroll_row_for(&self, vis_ix: usize) -> usize {
         match self.view_mode {
             PickerViewMode::Details => vis_ix,
             PickerViewMode::Grid => vis_ix / GRID_COLS,
         }
+    }
+
+    /// Returns a unified view of item `vis_ix` regardless of whether normal folder browsing or
+    /// recursive Deep Search is active.
+    pub(super) fn item_at(&self, vis_ix: usize, cx: &App) -> Option<PickerItem<'_>> {
+        if self.is_deep_active(cx) {
+            let hit = self.deep_hits.get(vis_ix)?;
+            let root = self
+                .deep_results
+                .as_ref()
+                .map_or(self.current_dir.as_path(), |r| r.root.as_path());
+            let full_path = root.join(&*hit.rel);
+            let parent_dir = full_path
+                .parent()
+                .map_or_else(|| root.to_path_buf(), Path::to_path_buf);
+            let rel_path = Path::new(&*hit.rel);
+            let rel_dir = rel_path
+                .parent()
+                .map(|p| p.to_string_lossy().into_owned())
+                .filter(|s| !s.is_empty());
+            Some(PickerItem {
+                entry: &hit.entry,
+                full_path,
+                parent_dir,
+                rel_dir,
+                snippet: hit.snippet.as_deref(),
+            })
+        } else {
+            let entry = self.entry_at(vis_ix)?;
+            Some(PickerItem {
+                entry,
+                full_path: self.current_dir.join(&*entry.name),
+                parent_dir: self.current_dir.clone(),
+                rel_dir: None,
+                snippet: None,
+            })
+        }
+    }
+
+    /// Copies the currently selected path(s) (or current directory path) to the system clipboard.
+    pub(super) fn copy_selected_paths(&mut self, cx: &mut Context<Self>) {
+        let mut indices: Vec<usize> = self.selected.iter().copied().collect();
+        indices.sort_unstable();
+        let mut paths: Vec<String> = indices
+            .into_iter()
+            .filter_map(|ix| {
+                self.item_at(ix, cx)
+                    .map(|item| item.full_path.display().to_string())
+            })
+            .collect();
+        if paths.is_empty() {
+            paths.push(self.current_dir.display().to_string());
+        }
+        let count = paths.len();
+        let joined = paths.join("\n");
+        cx.write_to_clipboard(ClipboardItem::new_string(joined));
+        self.status_error = None;
+        self.status_notice = Some(if count == 1 {
+            "Copied path to clipboard".to_owned()
+        } else {
+            format!("Copied {count} paths to clipboard")
+        });
+        cx.notify();
     }
 
     fn save_prefs(&self) {
@@ -748,7 +1136,9 @@ impl PickerView {
                 self.current_dir = path;
                 self.entries = entries;
                 self.loading = !complete;
-                self.rebuild_visible(cx);
+                if !self.is_deep_active(cx) {
+                    self.rebuild_visible(cx);
+                }
                 cx.notify();
             }
             IoEvent::ListFailed {
@@ -767,8 +1157,10 @@ impl PickerView {
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_default();
                     if self.request.mode.is_save() && !name.is_empty() {
-                        self.name_input
-                            .update(cx, |input, cx| input.set_text(&name, cx));
+                        self.name_input.update(cx, |input, cx| {
+                            input.set_text(&name, cx);
+                            select_filename_stem(input, &name, cx);
+                        });
                     }
                     self.load_dir(parent.to_path_buf(), PickerNav::Replace, cx);
                 }
@@ -777,11 +1169,13 @@ impl PickerView {
         }
     }
 
-    /// Recomputes `self.visible` from `self.entries` using the active file filter and live query.
+    /// Recomputes `self.visible` from `self.entries` using the active file filter, quick kind
+    /// pill, and smart live query (`ext:`, `type:`, `>size`, `<size`, `-exclude`, multi-term).
     pub(super) fn rebuild_visible(&mut self, cx: &App) {
-        let query = self.filter_input.read(cx).text().trim().to_lowercase();
+        let query = self.filter_input.read(cx).text().trim().to_owned();
         let filter = self.request.filters.get(self.active_filter);
         let folder_only = self.request.mode.is_folder();
+        let kind_filter = self.kind_filter;
 
         let prev_name = self
             .cursor
@@ -800,7 +1194,10 @@ impl PickerView {
             {
                 continue;
             }
-            if !query.is_empty() && !matches_query(&entry.name, &query) {
+            if !kind_filter.matches(entry) {
+                continue;
+            }
+            if !query.is_empty() && !matches_smart_query(entry, &query) {
                 continue;
             }
             next.push(ix);
@@ -827,7 +1224,7 @@ impl PickerView {
     }
 
     pub(super) fn select_single(&mut self, vis_ix: usize, cx: &mut Context<Self>) {
-        if vis_ix >= self.visible.len() {
+        if vis_ix >= self.item_count(cx) {
             return;
         }
         self.cursor = Some(vis_ix);
@@ -836,13 +1233,14 @@ impl PickerView {
         self.selected.insert(vis_ix);
         self.overwrite = None;
         self.status_error = None;
+        self.status_notice = None;
         self.scroll
             .scroll_to_item(self.scroll_row_for(vis_ix), ScrollStrategy::Nearest);
         if self.request.mode.is_save()
-            && let Some(entry) = self.entry_at(vis_ix)
-            && !entry.is_dir_like()
+            && let Some(item) = self.item_at(vis_ix, cx)
+            && !item.entry.is_dir_like()
         {
-            let name = entry.name.to_string();
+            let name = item.entry.name.to_string();
             self.name_input
                 .update(cx, |input, cx| input.set_text(&name, cx));
         }
@@ -854,7 +1252,7 @@ impl PickerView {
             self.select_single(vis_ix, cx);
             return;
         }
-        if vis_ix >= self.visible.len() {
+        if vis_ix >= self.item_count(cx) {
             return;
         }
         self.cursor = Some(vis_ix);
@@ -862,6 +1260,7 @@ impl PickerView {
         if !self.selected.remove(&vis_ix) {
             self.selected.insert(vis_ix);
         }
+        self.status_notice = None;
         self.scroll
             .scroll_to_item(self.scroll_row_for(vis_ix), ScrollStrategy::Nearest);
         cx.notify();
@@ -872,7 +1271,7 @@ impl PickerView {
             self.select_single(vis_ix, cx);
             return;
         }
-        if vis_ix >= self.visible.len() {
+        if vis_ix >= self.item_count(cx) {
             return;
         }
         let anchor = self.anchor.unwrap_or(vis_ix);
@@ -886,13 +1285,14 @@ impl PickerView {
             self.selected.insert(ix);
         }
         self.cursor = Some(vis_ix);
+        self.status_notice = None;
         self.scroll
             .scroll_to_item(self.scroll_row_for(vis_ix), ScrollStrategy::Nearest);
         cx.notify();
     }
 
     pub(super) fn move_cursor(&mut self, delta: isize, extend: bool, cx: &mut Context<Self>) {
-        let len = self.visible.len();
+        let len = self.item_count(cx);
         if len == 0 {
             return;
         }
@@ -913,13 +1313,26 @@ impl PickerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(entry) = self.entry_at(vis_ix).cloned() else {
+        let Some((is_dir, full_path, parent_dir, name)) = self.item_at(vis_ix, cx).map(|item| {
+            (
+                item.entry.is_dir_like(),
+                item.full_path,
+                item.parent_dir,
+                item.entry.name.to_string(),
+            )
+        }) else {
             return;
         };
-        let path = self.current_dir.join(&*entry.name);
-        if entry.is_dir_like() {
-            self.navigate(path, PickerNav::Push, cx);
+        if is_dir {
+            self.navigate(full_path, PickerNav::Push, cx);
             window.focus(&self.list_focus, cx);
+        } else if self.request.mode.is_save() {
+            if parent_dir != self.current_dir {
+                self.navigate(parent_dir, PickerNav::Push, cx);
+            }
+            self.name_input
+                .update(cx, |input, cx| input.set_text(&name, cx));
+            self.confirm(window, cx);
         } else {
             self.select_single(vis_ix, cx);
             self.confirm(window, cx);
@@ -929,6 +1342,7 @@ impl PickerView {
     /// Confirms the current selection (Open / Select Folder / Save).
     pub(super) fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.status_error = None;
+        self.status_notice = None;
         match self.request.mode {
             PickerMode::OpenFolder => self.confirm_folder(window, cx),
             PickerMode::OpenFile => self.confirm_open_file(window, cx),
@@ -938,38 +1352,38 @@ impl PickerView {
 
     fn confirm_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut chosen: Vec<PathBuf> = self
-            .sorted_selected_entries()
+            .sorted_selected_items(cx)
             .into_iter()
-            .filter(|e| e.is_dir_like())
-            .map(|e| self.current_dir.join(&*e.name))
+            .filter(|(is_dir, _)| *is_dir)
+            .map(|(_, path)| path)
             .collect();
         if chosen.is_empty() {
             chosen.push(self.current_dir.clone());
         } else if !self.request.multiple {
             chosen.truncate(1);
         }
+        let folder = chosen
+            .first()
+            .cloned()
+            .unwrap_or_else(|| self.current_dir.clone());
         self.finish(
-            PickerReply::chosen(
-                chosen,
-                Some(self.current_dir.clone()),
-                self.active_filter + 1,
-            ),
+            PickerReply::chosen(chosen, Some(folder), self.active_filter + 1),
             window,
             cx,
         );
     }
 
     fn confirm_open_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let selected = self.sorted_selected_entries();
-        if selected.len() == 1 && selected[0].is_dir_like() {
-            let folder = self.current_dir.join(&*selected[0].name);
+        let selected = self.sorted_selected_items(cx);
+        if selected.len() == 1 && selected[0].0 {
+            let folder = selected[0].1.clone();
             self.navigate(folder, PickerNav::Push, cx);
             return;
         }
         let mut files: Vec<PathBuf> = selected
             .into_iter()
-            .filter(|e| !e.is_dir_like())
-            .map(|e| self.current_dir.join(&*e.name))
+            .filter(|(is_dir, _)| !*is_dir)
+            .map(|(_, path)| path)
             .collect();
         if files.is_empty() {
             self.status_error = Some("Select a file to open.".to_owned());
@@ -979,12 +1393,12 @@ impl PickerView {
         if !self.request.multiple {
             files.truncate(1);
         }
+        let folder = files
+            .first()
+            .and_then(|p| p.parent())
+            .map_or_else(|| self.current_dir.clone(), Path::to_path_buf);
         self.finish(
-            PickerReply::chosen(
-                files,
-                Some(self.current_dir.clone()),
-                self.active_filter + 1,
-            ),
+            PickerReply::chosen(files, Some(folder), self.active_filter + 1),
             window,
             cx,
         );
@@ -1038,6 +1452,7 @@ impl PickerView {
         if self.finished.swap(true, Ordering::AcqRel) {
             return;
         }
+        self.search_service.stop();
         if reply.ok && self.persist_last_dir {
             let key = self.request.memory_key();
             let dir = reply
@@ -1063,12 +1478,15 @@ impl PickerView {
         cx.notify();
     }
 
-    fn sorted_selected_entries(&self) -> Vec<&Entry> {
+    fn sorted_selected_items(&self, cx: &App) -> Vec<(bool, PathBuf)> {
         let mut indices: Vec<usize> = self.selected.iter().copied().collect();
         indices.sort_unstable();
         indices
             .into_iter()
-            .filter_map(|vis| self.entry_at(vis))
+            .filter_map(|vis| {
+                self.item_at(vis, cx)
+                    .map(|item| (item.entry.is_dir_like(), item.full_path))
+            })
             .collect()
     }
 
@@ -1097,13 +1515,21 @@ impl PickerView {
     pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
         let dir = self.current_dir.clone();
         self.load_dir(dir, PickerNav::Replace, cx);
+        if self.is_deep_active(cx) {
+            self.deep_root = None;
+            self.trigger_deep_search(cx);
+        }
     }
 
     pub(super) fn start_edit_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editing_path = true;
+        self.sort_menu_open = false;
+        self.filter_menu_open = false;
         let current = self.current_dir.display().to_string();
-        self.path_input
-            .update(cx, |input, cx| input.set_text(&current, cx));
+        self.path_input.update(cx, |input, cx| {
+            input.set_text(&current, cx);
+            input.select_all_text(cx);
+        });
         let focus = self.path_input.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
         cx.notify();
@@ -1113,8 +1539,13 @@ impl PickerView {
         self.creating_folder = true;
         self.overwrite = None;
         self.status_error = None;
-        self.new_folder_input
-            .update(cx, |input, cx| input.set_text("New Folder", cx));
+        self.status_notice = None;
+        self.sort_menu_open = false;
+        self.filter_menu_open = false;
+        self.new_folder_input.update(cx, |input, cx| {
+            input.set_text("New Folder", cx);
+            input.select_all_text(cx);
+        });
         let focus = self.new_folder_input.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
         cx.notify();
@@ -1155,7 +1586,11 @@ impl PickerView {
         if index < self.request.filters.len() {
             self.active_filter = index;
             self.filter_menu_open = false;
-            self.rebuild_visible(cx);
+            if self.is_deep_active(cx) {
+                self.rebuild_deep_hits(cx);
+            } else {
+                self.rebuild_visible(cx);
+            }
             cx.notify();
         }
     }
@@ -1172,7 +1607,8 @@ impl PickerView {
                 let raw = self.path_input.read(cx).text().trim().to_owned();
                 self.editing_path = false;
                 if !raw.is_empty() {
-                    self.navigate(PathBuf::from(&raw), PickerNav::Push, cx);
+                    let trimmed = raw.trim_matches('"');
+                    self.navigate(PathBuf::from(trimmed), PickerNav::Push, cx);
                 }
                 window.focus(&self.list_focus, cx);
                 cx.notify();
@@ -1195,19 +1631,33 @@ impl PickerView {
     ) {
         match event {
             InputEvent::Changed => {
-                self.rebuild_visible(cx);
-                cx.notify();
+                self.status_notice = None;
+                if self.deep_search {
+                    self.trigger_deep_search(cx);
+                } else {
+                    self.rebuild_visible(cx);
+                    cx.notify();
+                }
             }
             InputEvent::Confirm => {
                 window.focus(&self.list_focus, cx);
                 if let Some(cur) = self.cursor {
                     self.activate_row(cur, window, cx);
+                } else if !self.deep_search && !self.filter_input.read(cx).text().trim().is_empty()
+                {
+                    // Zero matches in current folder + Enter -> automatically escalate to Deep Search!
+                    self.set_deep_search(true, cx);
                 }
             }
             InputEvent::Cancel => {
                 if !self.filter_input.read(cx).text().is_empty() {
                     self.filter_input
                         .update(cx, |input, cx| input.set_text("", cx));
+                    self.stop_deep_search();
+                    self.rebuild_visible(cx);
+                } else if self.deep_search {
+                    self.deep_search = false;
+                    self.stop_deep_search();
                     self.rebuild_visible(cx);
                 }
                 window.focus(&self.list_focus, cx);
@@ -1229,6 +1679,7 @@ impl PickerView {
             InputEvent::Changed => {
                 self.overwrite = None;
                 self.status_error = None;
+                self.status_notice = None;
                 cx.notify();
             }
         }
@@ -1278,6 +1729,7 @@ impl PickerView {
     }
 
     /// Handles printable keys while the file list has focus for instant type-to-filter search.
+    /// Calls `cx.stop_propagation()` so Windows `WM_CHAR` does not double-insert the first letter.
     pub(super) fn handle_type_to_filter(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -1296,16 +1748,25 @@ impl PickerView {
         if text.is_empty() || text.chars().all(char::is_control) {
             return;
         }
+        // Ignore a bare Spacebar press when the search box is empty (e.g. toggling preview/scroll).
+        if text.trim().is_empty() && self.filter_input.read(cx).text().is_empty() {
+            return;
+        }
         if !self.list_focus.is_focused(window) {
             return;
         }
         let next = format!("{}{text}", self.filter_input.read(cx).text());
         self.filter_input
-            .update(cx, |input, cx| input.set_text(&next, cx));
+            .update(cx, |input, cx| input.replace_text(&next, cx));
         let focus = self.filter_input.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
-        self.rebuild_visible(cx);
-        cx.notify();
+        if self.deep_search {
+            self.trigger_deep_search(cx);
+        } else {
+            self.rebuild_visible(cx);
+            cx.notify();
+        }
+        cx.stop_propagation();
     }
 }
 
@@ -1315,12 +1776,23 @@ impl PickerView {
         self.loading
     }
 
-    pub(crate) fn visible_names(&self) -> Vec<String> {
-        self.visible
-            .iter()
-            .filter_map(|&ix| self.entries.get(ix))
-            .map(|e| e.name.to_string())
-            .collect()
+    pub(crate) fn is_deep_searching(&self, cx: &App) -> bool {
+        self.is_deep_scanning(cx)
+    }
+
+    pub(crate) fn visible_names(&self, cx: &App) -> Vec<String> {
+        if self.is_deep_active(cx) {
+            self.deep_hits
+                .iter()
+                .map(|h| h.entry.name.to_string())
+                .collect()
+        } else {
+            self.visible
+                .iter()
+                .filter_map(|&ix| self.entries.get(ix))
+                .map(|e| e.name.to_string())
+                .collect()
+        }
     }
 
     pub(crate) fn overwrite_name(&self) -> Option<String> {
@@ -1351,17 +1823,133 @@ impl PickerView {
     pub(crate) fn set_filter_query(&mut self, query: &str, cx: &mut Context<Self>) {
         self.filter_input
             .update(cx, |input, cx| input.set_text(query, cx));
-        self.rebuild_visible(cx);
-        cx.notify();
+        if self.deep_search {
+            self.trigger_deep_search(cx);
+        } else {
+            self.rebuild_visible(cx);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn filter_input_entity(&self) -> Entity<TextInput> {
+        self.filter_input.clone()
+    }
+
+    pub(crate) fn path_input_entity(&self) -> Entity<TextInput> {
+        self.path_input.clone()
+    }
+
+    pub(crate) fn is_editing_path(&self) -> bool {
+        self.editing_path
     }
 }
 
-fn matches_query(name: &str, query_lower: &str) -> bool {
-    let lower = name.to_lowercase();
-    if lower.contains(query_lower) {
+/// Selects only the filename stem (before the last `.ext`) in Save mode so typing replaces the
+/// name immediately while preserving the default extension.
+fn select_filename_stem(input: &mut TextInput, name: &str, cx: &mut Context<TextInput>) {
+    let stem_end = name.rfind('.').filter(|&dot| dot > 0).unwrap_or(name.len());
+    input.select_range(0..stem_end, cx);
+}
+
+/// Smart local query matcher supporting:
+/// - Multi-term AND (`report 2026`)
+/// - Negated exclusions (`-temp`, `!old`)
+/// - Extension tokens (`ext:pdf`, `*.png`, `.mp4`)
+/// - Kind tokens (`type:image|video|audio|doc|code|archive|folder`)
+/// - Size thresholds (`>10mb`, `<500kb`)
+/// - Fuzzy subsequence fallback for each positive name term
+fn matches_smart_query(entry: &Entry, raw_query: &str) -> bool {
+    let lower_name = entry.name.to_lowercase();
+    let lower_ext = entry.extension().to_lowercase();
+    for raw_tok in raw_query.split_whitespace() {
+        let tok = raw_tok.to_lowercase();
+        if let Some(neg) = tok
+            .strip_prefix('-')
+            .or_else(|| tok.strip_prefix('!'))
+            .filter(|s| !s.is_empty())
+        {
+            if lower_name.contains(neg) {
+                return false;
+            }
+            continue;
+        }
+        if let Some(ext) = tok
+            .strip_prefix("ext:")
+            .or_else(|| tok.strip_prefix("*."))
+            .or_else(|| {
+                tok.starts_with('.')
+                    .then(|| tok.trim_start_matches('.'))
+                    .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric()))
+            })
+        {
+            let wanted = ext.trim_start_matches('.');
+            if entry.is_dir_like() || lower_ext != wanted {
+                return false;
+            }
+            continue;
+        }
+        if let Some(kind) = tok
+            .strip_prefix("type:")
+            .or_else(|| tok.strip_prefix("kind:"))
+        {
+            let matched = match kind {
+                "folder" | "folders" | "dir" => PickerKindFilter::Folders.matches(entry),
+                "image" | "images" | "img" | "photo" => PickerKindFilter::Images.matches(entry),
+                "video" | "videos" | "vid" => PickerKindFilter::Videos.matches(entry),
+                "audio" | "music" => PickerKindFilter::Audio.matches(entry),
+                "doc" | "docs" | "document" | "pdf" => PickerKindFilter::Documents.matches(entry),
+                "code" | "src" | "text" => PickerKindFilter::Code.matches(entry),
+                "archive" | "zip" => PickerKindFilter::Archives.matches(entry),
+                _ => true,
+            };
+            if !matched {
+                return false;
+            }
+            continue;
+        }
+        if let Some(min_sz) = tok.strip_prefix('>').and_then(parse_size_bytes) {
+            if entry.is_dir_like() || entry.size <= min_sz {
+                return false;
+            }
+            continue;
+        }
+        if let Some(max_sz) = tok.strip_prefix('<').and_then(parse_size_bytes) {
+            if entry.is_dir_like() || entry.size >= max_sz {
+                return false;
+            }
+            continue;
+        }
+        if !matches_query_term(&lower_name, &tok) {
+            return false;
+        }
+    }
+    true
+}
+
+fn parse_size_bytes(spec: &str) -> Option<u64> {
+    let s = spec.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let split = s
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(s.len());
+    let num: f64 = s[..split].parse().ok()?;
+    let mult: f64 = match s[split..].trim() {
+        "" | "b" => 1.0,
+        "k" | "kb" => 1024.0,
+        "m" | "mb" => 1024.0 * 1024.0,
+        "g" | "gb" => 1024.0 * 1024.0 * 1024.0,
+        _ => return None,
+    };
+    Some((num * mult).max(0.0) as u64)
+}
+
+fn matches_query_term(lower_name: &str, query_lower: &str) -> bool {
+    if lower_name.contains(query_lower) {
         return true;
     }
-    let mut chars = lower.chars();
+    let mut chars = lower_name.chars();
     for q in query_lower.chars() {
         if !chars.any(|c| c == q) {
             return false;
