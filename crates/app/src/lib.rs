@@ -38,6 +38,7 @@
 //!   arke --dialog-disable       (Windows) remove the HKCU Common Item Dialog COM shim registration
 //!   arke --dialog-status [--json]
 //!                               (Windows) report the Common Item Dialog COM shim status
+//!   arke --apply-smooth         apply the Smooth live-blur glass theme preset to settings.json
 //!   arke --picker-host          (internal) JSON stdio picker host used by `arke_dialog_shim.dll`
 //!   arke --native-pick-dialog   (internal) native Windows file dialog helper for Settings, see `platform/src/windows/picker.rs`
 //!   arke --admin-helper         (internal, Linux, started by pkexec as root) runs one operation as

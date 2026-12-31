@@ -43,6 +43,17 @@ pub(super) fn frame_layer() -> Option<AnyElement> {
     if !theme::mica() {
         return None;
     }
+    if theme::acrylic() {
+        return Some(
+            gpui::div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .bg(theme::glass_gradient())
+                .into_any_element(),
+        );
+    }
     let color = theme::frame();
     Some(
         canvas(

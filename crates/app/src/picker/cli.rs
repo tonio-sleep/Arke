@@ -29,6 +29,8 @@ pub(crate) const DIALOG_ENABLE_ARG: &str = "--dialog-enable";
 pub(crate) const DIALOG_DISABLE_ARG: &str = "--dialog-disable";
 /// CLI flag: report the current status of the HKCU Common Item Dialog shim.
 pub(crate) const DIALOG_STATUS_ARG: &str = "--dialog-status";
+/// CLI flag: apply the Smooth live-blur glass appearance preset to settings.json.
+pub(crate) const APPLY_SMOOTH_ARG: &str = "--apply-smooth";
 
 /// How long CLI / shim waits for an interactive pick over the resident Arke pipe.
 const INTERACTIVE_PIPE_TIMEOUT: Duration = Duration::from_secs(3600);
@@ -46,6 +48,8 @@ pub(crate) enum CliAction {
     DialogDisable,
     /// Print status of the HKCU Common Item Dialog COM shim (`--dialog-status [--json]`).
     DialogStatus { json: bool },
+    /// Apply the Smooth live-blur glass appearance preset to `settings.json` (`--apply-smooth`).
+    ApplySmooth,
 }
 
 /// Checks whether raw OS arguments invoke a picker or dialog-shim CLI command.
@@ -86,6 +90,7 @@ pub(crate) fn parse_cli(args: &[OsString]) -> Result<Option<CliAction>, String> 
             let json = args[2..].iter().any(|a| a.to_str() == Some("--json"));
             Ok(Some(CliAction::DialogStatus { json }))
         }
+        APPLY_SMOOTH_ARG => Ok(Some(CliAction::ApplySmooth)),
         _ => Ok(None),
     }
 }
@@ -268,6 +273,29 @@ pub(crate) fn run_cli(action: CliAction) -> ExitCode {
                 }
             }
         }
+        CliAction::ApplySmooth => {
+            console::attach();
+            let Some(path) = crate::settings::default_path() else {
+                console::stderr("error: could not locate Arke settings directory\n");
+                return ExitCode::FAILURE;
+            };
+            match crate::settings::apply_smooth_preset(&path) {
+                Ok(()) => {
+                    console::stdout(&format!(
+                        "Applied Smooth glass preset (system theme, Windows accent, live Acrylic blur, accent tint, weight 600, 100% scale) to {}.\nRestart Arke (`arke.exe --quit`) if it is already running.\n",
+                        path.display()
+                    ));
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    console::stderr(&format!(
+                        "error: failed to write {}: {err}\n",
+                        path.display()
+                    ));
+                    ExitCode::FAILURE
+                }
+            }
+        }
         CliAction::Host => run_host_stdio(),
         CliAction::Pick(request) => {
             console::attach();
@@ -439,6 +467,10 @@ mod tests {
         assert_eq!(
             parse_cli(&os(&["arke.exe", "--picker-host"])).unwrap(),
             Some(CliAction::Host)
+        );
+        assert_eq!(
+            parse_cli(&os(&["arke.exe", "--apply-smooth"])).unwrap(),
+            Some(CliAction::ApplySmooth)
         );
         assert_eq!(parse_cli(&os(&["arke.exe", r"C:\Windows"])).unwrap(), None);
     }

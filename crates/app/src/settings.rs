@@ -37,7 +37,8 @@ use export::EXPORT_MARK;
 pub(crate) use export::{BackupError, Programs, export_json, parse_export};
 use file::{LoadedFiles, Written, read_files_at_start, save_change};
 pub(crate) use file::{
-    default_path, home_opens_arke, load, redirection_guard_by_policy, turn_off_takeover,
+    apply_smooth_preset, default_path, home_opens_arke, load, redirection_guard_by_policy,
+    turn_off_takeover,
 };
 pub(crate) use groups::FavoriteGroup;
 use migrate::{OLD_TAB_SWITCH, OLD_THIS_PC_COLLAPSED, SETTINGS_VERSION};

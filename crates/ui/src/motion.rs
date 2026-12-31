@@ -53,23 +53,23 @@ use gpui::{
     IntoElement, ParentElement, Pixels, Point, Rgba, Styled, Window, div, px,
 };
 
-/// A control changing state in place.
-pub const FAST: Duration = Duration::from_millis(120);
-/// A context menu appearing.
-pub(crate) const MENU: Duration = Duration::from_millis(80);
-/// A surface entering or moving.
-pub(crate) const BASE: Duration = Duration::from_millis(180);
+/// A control changing state in place (Smooth 57–107 ms content fades).
+pub const FAST: Duration = Duration::from_millis(85);
+/// A context menu or popover appearing (Smooth ~100 ms popovers).
+pub(crate) const MENU: Duration = Duration::from_millis(90);
+/// A surface entering or moving (Smooth speed ×1.4).
+pub(crate) const BASE: Duration = Duration::from_millis(125);
 /// A dismissed surface leaving.
-pub const EXIT: Duration = Duration::from_millis(120);
+pub const EXIT: Duration = Duration::from_millis(95);
 /// A one-off highlight fading out.
 pub const FLASH: Duration = Duration::from_millis(1600);
 
-/// Entrance offset for flyouts dropping from their button.
-pub const NUDGE: f32 = 4.;
+/// Entrance offset for flyouts dropping from their button (subtle, no hop).
+pub const NUDGE: f32 = 2.;
 /// Entrance offset for the palette.
-pub const SLIDE: f32 = 8.;
+pub const SLIDE: f32 = 4.;
 /// Entrance offset for large surfaces (Quick Look card, preview pane).
-pub const SLIDE_LG: f32 = 12.;
+pub const SLIDE_LG: f32 = 6.;
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
 
@@ -101,9 +101,11 @@ pub fn enabled() -> bool {
     }
 }
 
-/// Decelerating curve for entering: quick start, soft landing (quintic).
+/// Decelerating curve matching Smooth's `cubic-bezier(0.16, 1.0, 0.3, 1.0)`: quick start,
+/// critically soft landing with zero bounce or overshoot.
 pub fn ease_out(t: f32) -> f32 {
-    1. - (1. - t).powi(5)
+    let t = t.clamp(0., 1.);
+    1. - (1. - t).powi(4)
 }
 
 /// Decelerating curve for a panel sliding by its own width (cubic). Over a couple of hundred pixels
@@ -112,19 +114,18 @@ pub fn ease_out_soft(t: f32) -> f32 {
     1. - (1. - t).powi(3)
 }
 
-/// A spring a little under critical damping: it passes the target by about a tenth, comes back
-/// a hair short and settles, as a soft thing that is pushed into a new shape (a dragged favorite
-/// changing between a tile and a row). 0 at the start, 1 at the end; between, it may leave
-/// [0, 1], so use it only for sizes and places, never for opacity.
+/// Critically damped spring (`zeta = 1.0`, speed ×1.4): snappy start, settles monotonically at 1.0
+/// with zero bounce and zero overshoot (matching Smooth's motion spec).
 pub fn spring(t: f32) -> f32 {
-    const ZETA: f32 = 0.55;
-    const OMEGA: f32 = 11.;
+    const OMEGA: f32 = 15.4;
+    if t <= 0. {
+        return 0.;
+    }
     if t >= 1. {
         return 1.;
     }
-    let damped = OMEGA * (1. - ZETA * ZETA).sqrt();
-    let decay = (-ZETA * OMEGA * t).exp();
-    1. - decay * ((damped * t).cos() + ZETA * OMEGA / damped * (damped * t).sin())
+    let decay = (-OMEGA * t).exp();
+    (1. - decay * (1. + OMEGA * t)).clamp(0., 1.)
 }
 
 /// Accelerating curve for leaving: starts gently, then goes (quadratic).
@@ -1002,17 +1003,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_spring_overshoots_and_settles() {
+    fn the_spring_is_critically_damped_without_overshoot() {
         assert!(spring(0.).abs() < 1e-6, "starts at 0");
         assert!((spring(1.) - 1.).abs() < 1e-6, "ends at 1");
-        let peak = (0..=100)
-            .map(|i| spring(i as f32 / 100.))
-            .fold(0., f32::max);
+        let mut prev = 0.;
+        for i in 1..=100 {
+            let v = spring(i as f32 / 100.);
+            assert!(v >= prev - 1e-6, "monotonic at step {i}: {v} < {prev}");
+            assert!(v <= 1.0 + 1e-6, "no overshoot at step {i}: {v}");
+            prev = v;
+        }
         assert!(
-            peak > 1.05 && peak < 1.2,
-            "passes the target a little: {peak}"
+            (spring(0.8) - 1.).abs() < 0.01,
+            "settled quickly near the end"
         );
-        assert!((spring(0.9) - 1.).abs() < 0.02, "settled near the end");
     }
 
     /// An icon under a drag grows and goes back once it left; one nothing was dragged over keeps

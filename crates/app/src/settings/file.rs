@@ -113,6 +113,39 @@ pub(crate) fn turn_off_takeover(path: &Path) -> bool {
     save(path, &settings).is_ok()
 }
 
+/// Applies the Smooth live-blur glass appearance preset to `path` (creating the file if missing)
+/// while keeping every other user setting intact.
+pub(crate) fn apply_smooth_preset(path: &Path) -> std::io::Result<()> {
+    let bytes = json_store::bytes(path)?;
+    let mut settings = match bytes.as_deref() {
+        Some(raw) => {
+            if let Some((parsed, unread)) = parse_noting(raw, path) {
+                if !unread.is_empty() {
+                    json_store::keep_aside(path)?;
+                }
+                crate::session_state::read_at_start(
+                    &crate::session_state::path_beside(path),
+                    Some(raw),
+                );
+                parsed
+            } else {
+                json_store::keep_aside(path)?;
+                Settings::default()
+            }
+        }
+        None => Settings::default(),
+    };
+    settings.theme = super::ThemeMode::System;
+    settings.accent = super::Accent::Windows;
+    settings.material = super::Material::Acrylic;
+    settings.tint = super::Tint::Accent;
+    settings.dark_shade = super::DarkShade::Black;
+    settings.font.clear();
+    settings.font_weight = 600;
+    settings.ui_scale = 100;
+    save(path, &settings)
+}
+
 /// The "Win+E opens Arke too" switch, read straight from the settings
 /// file before anything else starts (the folder handler deciding where Home goes). Off when the
 /// file is missing or unreadable; nothing is written.

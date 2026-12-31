@@ -501,9 +501,9 @@ pub fn paper_gap() -> Pixels {
     by_room(4., 8., 12.)
 }
 
-/// The paper's corner radius. Soft, refined corners matched to [`paper_gap`].
+/// The paper's corner radius. Subtly rounded (6–9 px) to match Smooth's floating glass islands.
 pub fn r_paper() -> Pixels {
-    by_room(8., 12., 14.)
+    by_room(6., 8., 9.)
 }
 
 // --- The file list's insets (#448) ---
@@ -522,7 +522,7 @@ pub fn row_wash_inset() -> Pixels {
 
 /// Corner radius of a list row's highlight.
 pub fn r_row() -> Pixels {
-    by_room(6., 8., 10.)
+    by_room(5., 6., 7.)
 }
 
 // --- The photo wall (#289) ---
@@ -709,10 +709,10 @@ scaled!(icon_sm, 12.);
 
 // Controls up to 24 px (subtle buttons, small icon buttons, chips), badges, keycaps, thumbnails.
 scaled!(r_4, 4.);
-// Controls from 26 to 32 px (buttons, text boxes), rows, menu rows, cards.
-scaled!(r_8, 8.);
-// Floating surfaces: menus, dropdown lists, flyouts, dialogs, toasts.
-scaled!(r_12, 12.);
+// Controls from 26 to 32 px (buttons, text boxes), rows, menu rows, cards (Smooth 6-9 px).
+scaled!(r_8, 6.);
+// Floating surfaces: menus, dropdown lists, flyouts, dialogs, toasts (Smooth max 9 px).
+scaled!(r_12, 9.);
 /// Pills, progress bars.
 pub const R_FULL: Pixels = px(999.);
 /// Line height (relative to the font size) for text in a box shorter than the default line
@@ -744,7 +744,7 @@ text_width!(menu_min_w, 240.);
 /// How far a menu's or a dropdown list's rows sit in from its sides, and its padding above the
 /// first row and below the last: the panel's [`r_12`] less this is the rows' [`r_8`].
 pub fn menu_inset() -> Pixels {
-    s_4()
+    scaled_px(3.)
 }
 
 /// Between a control and its tooltip below it (buttons in a horizontal bar).
@@ -884,87 +884,80 @@ const fn hex(v: u32) -> Rgba {
     }
 }
 
-/// Light: serene alabaster paper resting in a soft stone-mist frame, paired with a calm
-/// slate-cobalt accent so the interface feels spacious and restful. Contrast on surface/ground:
-/// muted >= 7.0, subtle >= 4.5, signal >= 5.0.
+/// Light: Smooth-matched light glass palette (`#16161a` text, clean white floating cards,
+/// `#16a34a` good, `#b45309` warn, `#dc2626` bad).
 pub(crate) const LIGHT: Palette = Palette {
-    ground: hex(0xf0f2f5),
-    surface: hex(0xfcfcfd),
+    ground: hex(0xf2f3f7),
+    surface: hex(0xfafafd),
     overlay: hex(0xffffff),
-    ink: hex(0x181a1f),
-    // Calm Nordic slate-cobalt instead of loud burnt orange.
-    signal: hex(0x295bc0),
-    danger: hex(0xc2384f),
-    danger_surface: hex(0xfcecef),
-    synced: hex(0x1e7e45),
-    diff_unique: hex(0x1d62b8),
-    diff_changed: hex(0x945c0c),
+    ink: hex(0x16161a),
+    signal: hex(0x2563eb),
+    danger: hex(0xdc2626),
+    danger_surface: hex(0xfeecec),
+    synced: hex(0x16a34a),
+    diff_unique: hex(0x1d4ed8),
+    diff_changed: hex(0x9a4606),
     on_signal: hex(0xffffff),
-    veil: hex(0x12151c),
+    veil: hex(0x121216),
     frame_tint: 0.,
-    a_muted: 0.77,
-    a_subtle: 0.62,
+    a_muted: 0.74,
+    a_subtle: 0.60,
     a_disabled: 0.34,
-    a_line: 0.075,
-    a_line_strong: 0.17,
-    a_wash: 0.04,
-    a_wash_strong: 0.075,
-    a_signal_wash: 0.10,
-    a_selected: 0.11,
-    a_fill_disabled: 0.11,
-    kind_l: 0.58,
+    a_line: 0.08,
+    a_line_strong: 0.14,
+    a_wash: 0.045,
+    a_wash_strong: 0.08,
+    a_signal_wash: 0.11,
+    a_selected: 0.13,
+    a_fill_disabled: 0.10,
+    kind_l: 0.56,
     kind_c: 0.11,
 };
 
-/// Dark: a velvet midnight-slate ground with gentle steps up for paper and floating layers,
-/// restful mist-silver text, and a serene periwinkle-sky accent so the window stays deeply calm
-/// over long sessions. Contrast on surface/ground: muted >= 7.0, subtle >= 4.5, signal >= 7.0.
+/// Dark: Smooth-matched dark glass palette (`#f6f6f8` text, dim white @ 66%, faint white @ 50%,
+/// `#15151a` non-pure-black fallback, `#4ade80` good, `#fbbf24` warn, `#f87171` bad).
 pub(crate) const DARK: Palette = Palette {
-    ground: hex(0x111317),
-    surface: hex(0x181b21),
-    // Floating layers sit smoothly above the paper.
-    overlay: hex(0x22262f),
-    ink: hex(0xd2d6de),
-    // Serene periwinkle-sky: gentle luminance without neon glare.
-    signal: hex(0x7eb0ff),
-    danger: hex(0xe87b8b),
-    danger_surface: hex(0x2f1d21),
-    synced: hex(0x6ac47e),
+    ground: hex(0x15151a),
+    surface: hex(0x191920),
+    overlay: hex(0x25252e),
+    ink: hex(0xf6f6f8),
+    signal: hex(0x7eb3ff),
+    danger: hex(0xf87171),
+    danger_surface: hex(0x2f1c20),
+    synced: hex(0x4ade80),
     diff_unique: hex(0x72b6f0),
-    diff_changed: hex(0xe5bf6a),
-    on_signal: hex(0x0c1424),
+    diff_changed: hex(0xfbbf24),
+    on_signal: hex(0x0c111d),
     veil: hex(0x000000),
     frame_tint: 0.,
-    a_muted: 0.76,
-    a_subtle: 0.58,
+    a_muted: 0.66,
+    a_subtle: 0.50,
     a_disabled: 0.34,
-    a_line: 0.07,
-    a_line_strong: 0.145,
-    a_wash: 0.04,
-    a_wash_strong: 0.075,
-    // Keep the accent wash quiet and silky.
-    a_signal_wash: 0.10,
-    // Clear enough to spot at a glance on dark paper while staying calm (#1308).
+    a_line: 0.09,
+    a_line_strong: 0.15,
+    a_wash: 0.065,
+    a_wash_strong: 0.12,
+    a_signal_wash: 0.12,
     a_selected: 0.21,
-    a_fill_disabled: 0.10,
-    kind_l: 0.73,
+    a_fill_disabled: 0.11,
+    kind_l: 0.74,
     kind_c: 0.095,
 };
 
-/// Dark, gray: a softer graphite slate with crisp light ink.
+/// Dark, gray: a softer graphite slate with Smooth's crisp `#f6f6f8` ink.
 pub(crate) const GRAY: Palette = Palette {
-    ground: hex(0x1b1d22),
-    surface: hex(0x23262d),
-    overlay: hex(0x30343e),
-    ink: hex(0xedf0f5),
-    danger_surface: hex(0x3c2327),
-    a_muted: 0.72,
-    a_subtle: 0.55,
-    a_disabled: 0.32,
-    a_line: 0.075,
-    a_line_strong: 0.17,
-    a_wash: 0.045,
-    a_wash_strong: 0.08,
+    ground: hex(0x1c1c22),
+    surface: hex(0x23232b),
+    overlay: hex(0x2f2f39),
+    ink: hex(0xf6f6f8),
+    danger_surface: hex(0x3a2125),
+    a_muted: 0.69,
+    a_subtle: 0.53,
+    a_disabled: 0.34,
+    a_line: 0.09,
+    a_line_strong: 0.16,
+    a_wash: 0.065,
+    a_wash_strong: 0.12,
     a_signal_wash: 0.13,
     a_selected: 0.21,
     a_fill_disabled: 0.11,
@@ -1163,11 +1156,17 @@ fn accent_for(color: Rgba, palette: &Palette) -> (Rgba, Rgba) {
     let dark_theme = luminance(palette.surface) < 0.2;
     // Text on it: white or a very dark shade of the same hue, whichever contrasts more.
     let white = hex(0xffffff);
+    let smooth_dark_ref = hex(0x131318);
     let deep = in_gamut(0.17, 0.02, h);
     let clear_enough = |candidate: Rgba| {
-        contrast(candidate, palette.surface) >= ACCENT_CONTRAST
+        let base_ok = contrast(candidate, palette.surface) >= ACCENT_CONTRAST
             && contrast(candidate, palette.ground) >= ACCENT_CONTRAST
-            && contrast(white, candidate).max(contrast(deep, candidate)) >= ACCENT_CONTRAST
+            && contrast(white, candidate).max(contrast(deep, candidate)) >= ACCENT_CONTRAST;
+        if dark_theme {
+            base_ok && contrast(candidate, smooth_dark_ref) >= 5.0
+        } else {
+            base_ok && contrast(candidate, white) >= ACCENT_CONTRAST
+        }
     };
     let mut signal = Rgba { a: 1., ..color };
     let too_bright = dark_theme && l > ACCENT_DARK_MAX_L;
@@ -1576,13 +1575,164 @@ fn mix(base: Rgba, other: Rgba, t: f32) -> Rgba {
     }
 }
 
+// --- Smooth live-blur glass helpers ---
+
+/// Converts HSL (`h_deg` in `0..360`, `s` and `l` in `0..=1`) plus alpha into `Rgba`.
+fn hsl_rgba(h_deg: f32, s: f32, l: f32, a: f32) -> Rgba {
+    let h = h_deg.rem_euclid(360.) / 60.;
+    let c = (1. - (2. * l - 1.).abs()) * s;
+    let x = c * (1. - (h % 2. - 1.).abs());
+    let (r1, g1, b1) = if h < 1. {
+        (c, x, 0.)
+    } else if h < 2. {
+        (x, c, 0.)
+    } else if h < 3. {
+        (0., c, x)
+    } else if h < 4. {
+        (0., x, c)
+    } else if h < 5. {
+        (x, 0., c)
+    } else {
+        (c, 0., x)
+    };
+    let m = l - c * 0.5;
+    Rgba {
+        r: (r1 + m).clamp(0., 1.),
+        g: (g1 + m).clamp(0., 1.),
+        b: (b1 + m).clamp(0., 1.),
+        a,
+    }
+}
+
+/// HSL hue in degrees (`0..360`) of the currently active accent (follows Windows system accent).
+fn accent_hue_deg() -> f32 {
+    let c = signal();
+    let max = c.r.max(c.g).max(c.b);
+    let min = c.r.min(c.g).min(c.b);
+    let d = max - min;
+    if d <= 1e-5 {
+        return 215.;
+    }
+    let raw = if (max - c.r).abs() <= 1e-5 {
+        ((c.g - c.b) / d).rem_euclid(6.)
+    } else if (max - c.g).abs() <= 1e-5 {
+        (c.b - c.r) / d + 2.
+    } else {
+        (c.r - c.g) / d + 4.
+    };
+    (raw * 60.).rem_euclid(360.)
+}
+
+/// Smooth's vertical accent-tinted live-blur glass wash (top-to-bottom):
+/// - Dark: top `HSL(h, 16%, 7.5%) @ 35%`, bottom `HSL(h, 20%, 5.5%) @ 43%` (solid fallback `HSL(h, 10%, 9%)`).
+/// - Light: top `HSL(h, 30%, 97%) @ 60%`, bottom `mix(base, HSL(h, 35%, 90%), 0.6) @ 66%`.
+pub fn glass_gradient() -> gpui::Background {
+    let h = accent_hue_deg();
+    let translucent = mica();
+    let (top, bottom) = if is_dark() {
+        if translucent {
+            (
+                hsl_rgba(h, 0.16, 0.075, 0.35),
+                hsl_rgba(h, 0.20, 0.055, 0.43),
+            )
+        } else {
+            (hsl_rgba(h, 0.10, 0.09, 1.), hsl_rgba(h, 0.12, 0.075, 1.))
+        }
+    } else {
+        let top_base = hsl_rgba(h, 0.30, 0.97, 1.);
+        let bot_base = mix(top_base, hsl_rgba(h, 0.35, 0.90, 1.), 0.6);
+        if translucent {
+            (alpha(top_base, 0.60), alpha(bot_base, 0.66))
+        } else {
+            (top_base, bot_base)
+        }
+    };
+    gpui::linear_gradient(
+        180.,
+        gpui::linear_color_stop(top, 0.),
+        gpui::linear_color_stop(bottom, 1.),
+    )
+}
+
+/// Smooth floating glass island surface (`white @ 6.5%` dark, `white @ 46%` light).
+pub fn glass_card() -> Rgba {
+    if is_dark() {
+        alpha(hex(0xffffff), 0.065)
+    } else {
+        alpha(hex(0xffffff), 0.46)
+    }
+}
+
+/// Smooth recessed input / search well (`white @ 6.5%` dark, `black @ 5.5%` light).
+pub fn glass_well() -> Rgba {
+    if is_dark() {
+        alpha(hex(0xffffff), 0.065)
+    } else {
+        alpha(hex(0x000000), 0.055)
+    }
+}
+
+/// Smooth raised floating element (`white @ 17%` dark, `white @ 88%` light).
+pub fn glass_raised() -> Rgba {
+    if is_dark() {
+        alpha(hex(0xffffff), 0.17)
+    } else {
+        alpha(hex(0xffffff), 0.88)
+    }
+}
+
+/// Smooth button/segment track (`white @ 12%` dark, `black @ 8%` light).
+pub fn glass_track() -> Rgba {
+    if is_dark() {
+        alpha(hex(0xffffff), 0.12)
+    } else {
+        alpha(hex(0x000000), 0.08)
+    }
+}
+
+/// Smooth hover fill (`white @ 6.5%` dark, `black @ 4.5%` light).
+pub fn glass_hover() -> Rgba {
+    if is_dark() {
+        alpha(hex(0xffffff), 0.065)
+    } else {
+        alpha(hex(0x000000), 0.045)
+    }
+}
+
+/// Smooth subtle internal divider (`white @ 9%` dark, `black @ 8%` light).
+pub fn glass_divider() -> Rgba {
+    if is_dark() {
+        alpha(hex(0xffffff), 0.09)
+    } else {
+        alpha(hex(0x000000), 0.08)
+    }
+}
+
+/// Smooth flat floating popover surface: crisp readability over live blur without borders or shadows.
+pub fn glass_popover() -> Rgba {
+    let h = accent_hue_deg();
+    if is_dark() {
+        alpha(mix(hsl_rgba(h, 0.16, 0.085, 1.), hex(0xffffff), 0.11), 0.94)
+    } else {
+        alpha(mix(hsl_rgba(h, 0.24, 0.97, 1.), hex(0xffffff), 0.72), 0.94)
+    }
+}
+
 // --- Semantic: surfaces ---
 
-/// Frame the sidebar and top bar are drawn on. Nearly transparent under Mica, with a slight scrim
-/// so text stays readable on bright wallpapers.
+/// Frame the sidebar and top bar are drawn on. Under Acrylic uses Smooth's accent-tinted glass
+/// opacity (`35%` dark / `60%` light).
 pub fn frame() -> Rgba {
     if frame_is_paper() {
         return paper();
+    }
+    if acrylic() {
+        let h = accent_hue_deg();
+        return if is_dark() {
+            hsl_rgba(h, 0.16, 0.075, 0.35)
+        } else {
+            hsl_rgba(h, 0.30, 0.97, 0.60)
+        };
     }
     let base = mix(ground(), signal(), p().frame_tint);
     if !mica() {
@@ -1621,6 +1771,9 @@ pub fn here_fill() -> Rgba {
     if frame_is_paper() {
         return selection();
     }
+    if acrylic() {
+        return glass_card();
+    }
     let paper = paper();
     if !is_dark() {
         return paper;
@@ -1635,23 +1788,22 @@ pub fn here_fill() -> Rgba {
 /// paper #18191b becomes #252628, the gray one's #272727 #353535 (the overlay's gray).
 const HERE_LIFT_DARK: f32 = 0.07;
 
-/// The edge of [`here_fill`]: the hairline in the light theme; a little stronger in the dark one
-/// (12% ink, the hairline's 8%), so the active tab's outline shows on the dark frame (#1150).
+/// The edge of [`here_fill`]: transparent in Smooth's borderless aesthetic.
 pub fn here_line() -> Rgba {
-    if is_dark() {
-        alpha(p().ink, 0.12)
-    } else {
-        line()
-    }
+    clear()
 }
 
-/// Paper (list, preview): a translucent layer over the material under Mica (like WinUI's Layer), solid surface otherwise.
+/// Paper (list, preview): Smooth floating glass island under Acrylic (`white @ 6.5%` dark,
+/// `white @ 46%` light), translucent layer over Mica, solid surface otherwise.
 pub fn paper() -> Rgba {
     if white_paper() {
         return hex(WHITE);
     }
     if !mica() {
         return surface();
+    }
+    if acrylic() {
+        return glass_card();
     }
     let base = paper_tint(2).unwrap_or_else(|| {
         hex(if is_dark() {
@@ -1674,7 +1826,7 @@ pub fn selection() -> Rgba {
         if is_dark() {
             dark_shade().selection
         } else {
-            0.10
+            0.09
         },
     )
 }
@@ -1697,37 +1849,28 @@ pub fn lifted<E: UiFont>(element: E) -> E {
     element.bg(overlay()).shadow(elev_float()).ui_font()
 }
 
-/// Settings cards: on the paper, slightly lighter (like Windows 11 Settings cards). Border uses `line()`.
-/// The page a text, Markdown or document preview sits on in the preview pane: a card with a hairline
-/// edge, so it reads as a sheet rather than a hole in the pane.
+/// Preview sheet card: flat, borderless Smooth glass island.
 pub fn preview_sheet<E: gpui::Styled>(element: E) -> E {
-    element
-        .rounded(r_8())
-        .border_1()
-        .border_color(line())
-        .bg(card())
+    element.rounded(r_8()).bg(card())
 }
 
-/// A part of a rounded frame that is drawn in several, one below the other: the sides, and the
-/// top and the bottom with their corners in its `first` and `last` part.
+/// A part of a rounded frame that is drawn in several, one below the other: borderless Smooth
+/// rounding without outer rim lines.
 pub fn framed_part<E: gpui::Styled>(element: E, first: bool, last: bool) -> E {
-    let mut part = element.border_x_1().border_color(line());
+    let mut part = element;
     if first {
-        part = part.border_t_1().rounded_t(r_8());
+        part = part.rounded_t(r_8());
     }
     if last {
-        part = part.border_b_1().rounded_b(r_8());
+        part = part.rounded_b(r_8());
     }
     part
 }
 
-/// The fill of a card (a group of settings, a panel) on the paper.
+/// The fill of a card (a group of settings, a panel) on the paper: Smooth `white @ 6.5%` dark,
+/// `white @ 46%` light.
 pub fn card() -> Rgba {
-    if is_dark() {
-        alpha(hex(0xffffff), 0.045)
-    } else {
-        alpha(hex(0xffffff), 0.8)
-    }
+    glass_card()
 }
 /// The fill of what rests in the sidebar in a frame of its own (a group of favorites), its edge
 /// [`line`]: about halfway from the frame to [`here_fill`].
@@ -2162,218 +2305,54 @@ pub fn focus_ring() -> Vec<BoxShadow> {
     }]
 }
 
-// --- Shadows ---
+// --- Shadows (Smooth spec: 0% drop shadows, 0% borders/rims) ---
 
-fn hairline(color: Rgba) -> BoxShadow {
-    BoxShadow {
-        color: color.into(),
-        offset: point(px(0.), px(0.)),
-        blur_radius: px(0.),
-        spread_radius: px(1.),
-        inset: false,
-    }
-}
-
-/// A 1 px ring just inside the element, over its background (but under its children).
-fn inner_hairline(color: Rgba) -> BoxShadow {
-    BoxShadow {
-        inset: true,
-        ..hairline(color)
-    }
-}
-
-/// Dark theme: a subtle near-black outline around raised surfaces so gray-on-gray layers separate
-/// cleanly without looking boxed-in.
-fn dark_outline() -> BoxShadow {
-    hairline(alpha(hex(0x000000), 0.30))
-}
-
-/// Dark theme: the light inner edge of floating surfaces (ink at this opacity), so menus and
-/// popovers read as lit from above instead of blending into the paper.
-const FLOAT_EDGE: f32 = 0.12;
-
-fn drop_shadow(color: Rgba, y: f32, blur: f32) -> BoxShadow {
-    BoxShadow {
-        color: color.into(),
-        offset: point(px(0.), px(y)),
-        blur_radius: px(blur),
-        spread_radius: px(0.),
-        inset: false,
-    }
-}
-
-/// Light theme: the edge of a floating surface, a contact shadow all round (no offset, a small
-/// sigma) in place of a drawn hairline (#403). The hairline was darker than the shadow right
-/// beside it, so the edge read as a pen stroke; the contact shadow is darkest at the edge and
-/// fades into the ambient shadow over two or three pixels, which still separates white from
-/// white paper (Fluent's light shadows work the same way). Like every drop shadow it also fills
-/// the area under the element, which only shows through translucent surfaces.
-fn light_edge(opacity: f32, sigma: f32) -> BoxShadow {
-    drop_shadow(alpha(p().veil, opacity), 0., sigma)
-}
-
-/// Cards: a single hairline border.
+/// Cards: flat, shadowless Smooth floating glass island.
 pub fn elev_1() -> Vec<BoxShadow> {
-    vec![hairline(line())]
+    Vec::new()
 }
-/// Raised paper (the list sheet, Home, Settings).
-///
-/// The first shadow is always the outer edge. In the
-/// dark theme the paper gets a near-black outline plus a faint inner line, except under Mica:
-/// drop shadows are painted as full rectangles under the element, and Mica paper is
-/// translucent, so a dark outline there would darken the whole sheet.
-///
-/// The drop is faint and wide so the sheet glides serenely over the frame.
+/// Raised paper (the list sheet, Home, Settings): flat, shadowless Smooth glass island.
 pub fn elev_2() -> Vec<BoxShadow> {
-    let drop = drop_shadow(
-        alpha(p().veil, if is_dark() { 0.14 } else { 0.045 }),
-        4.,
-        28.,
-    );
-    if is_dark() && !mica() {
-        vec![dark_outline(), drop, inner_hairline(line())]
-    } else {
-        vec![hairline(line()), drop]
-    }
+    Vec::new()
 }
-/// Tooltips: lighter than menus. No dark outline (on a small label it reads as a black ring), a
-/// faint edge and a short, soft shadow, so the tip floats without weighing on what it explains.
-/// The light theme's edge is the lightest of the floating ones (12%, sigma 1.5).
+/// Tooltips: shadowless Smooth floating glass.
 pub fn elev_tooltip() -> Vec<BoxShadow> {
-    let drop = drop_shadow(alpha(p().veil, if is_dark() { 0.22 } else { 0.08 }), 2., 8.);
-    if is_dark() {
-        vec![inner_hairline(alpha(p().ink, 0.08)), drop]
-    } else {
-        vec![light_edge(0.12, 1.5), drop]
-    }
+    Vec::new()
 }
-
-/// Floating surfaces: toasts, popovers, drag previews, the tab ghost.
-///
-/// The same natural shape as [`elev_3`], one step lower: darkest at the edge and fading out
-/// smoothly all round, a little heavier below, with no dark outline (#403). `blur_radius` is the
-/// Gaussian's sigma. The dark theme has a contact shadow (1 px down, sigma 2) under an ambient one
-/// (3 px down, sigma 6: half of `elev_3`'s, and lighter); the lit inner edge separates gray from
-/// gray. The light theme has a [`light_edge`] (14%, sigma 1.5) under one close drop (8%, 2 px
-/// down, sigma 5). The old drop (8 px down, sigma 24) left a long tail below the outline. Drop
-/// shadows also fill the area under the element, which shows through the translucent slide card,
-/// so the layers there add up to about the old drop's darkness in the dark theme (36%); the light
-/// drop is a little lighter than before (was 10%) so the card darkens by only about 2% more.
+/// Floating surfaces (toasts, popovers, drag previews, tab ghost): shadowless Smooth glass.
 pub fn elev_float() -> Vec<BoxShadow> {
-    if is_dark() {
-        vec![
-            drop_shadow(alpha(p().veil, 0.22), 1., 2.),
-            drop_shadow(alpha(p().veil, 0.18), 3., 6.),
-            inner_hairline(alpha(p().ink, FLOAT_EDGE)),
-        ]
-    } else {
-        vec![
-            light_edge(0.14, 1.5),
-            drop_shadow(alpha(p().veil, 0.08), 2., 5.),
-        ]
-    }
+    Vec::new()
 }
-/// Dark theme: the light inner edge of menus, softer than other floating surfaces' (a menu is
-/// full of rows, and a brighter edge read as a frame around them).
-const MENU_EDGE: f32 = 0.10;
-
-/// Menus (context menus, path bar menus, dropdowns): close to the system's own menus (#275).
-///
-/// The dark theme has the shape of [`elev_3`] and [`elev_float`] (#798): a contact shadow (1 px
-/// down, sigma 2, 22%) under an ambient one (6 px down, sigma 12, 24%), and no dark outline: the
-/// old 60% black ring under a 35% drop read as a black edge with a hard shadow, as on dialogs
-/// before #403. The lit inner edge ([`MENU_EDGE`]) is the 1 px translucent edge that separates
-/// gray from gray. The popup window leaves room for all of it (`popup::SHADOW_*`). The light
-/// theme's edge is a [`light_edge`] (16%, sigma 1.5), between a tooltip's and a dialog's, under one
-/// drop (12%, 3 px down, sigma 10).
+/// Menus (context menus, path bar menus, dropdowns): shadowless Smooth glass.
 pub fn elev_menu() -> Vec<BoxShadow> {
-    if is_dark() {
-        vec![
-            drop_shadow(alpha(p().veil, 0.22), 1., 2.),
-            drop_shadow(alpha(p().veil, 0.24), 6., 12.),
-            inner_hairline(alpha(p().ink, MENU_EDGE)),
-        ]
-    } else {
-        vec![
-            light_edge(0.16, 1.5),
-            drop_shadow(alpha(p().veil, 0.12), 3., 10.),
-        ]
-    }
+    Vec::new()
 }
-/// Dialogs, Ctrl+T, Quick Look and the flyouts (view, sort and search options, the operation
-/// center).
-///
-/// Shaped like a real shadow: darkest right at the edge, fading out smoothly all round and only a
-/// little heavier below (#403). GPUI's `blur_radius` is the Gaussian's sigma (a CSS blur of
-/// twice that). The dark theme has a short contact shadow (1 px down, sigma 3) under an ambient
-/// one (6 px down, sigma 12), and no dark outline: a black line darker than the shadow beside it
-/// read as a pen stroke, and the old drop (24 px down, sigma 56) hung a gray smudge far below the
-/// surface. The lit inner edge still separates gray from gray. The light theme has no hairline
-/// either: a [`light_edge`] (16%, sigma 2, the widest of the floating ones) under one close drop
-/// (16%, 3 px down, sigma 8), so it stays at two layers. Its edge pixel is now about 13% darker
-/// than the paper at the sides and 11% at the top, fading by 3 to 4% a pixel, where the hairline
-/// was 17% next to a 7% shadow.
+/// Dialogs, Ctrl+T, Quick Look and flyouts: shadowless Smooth glass.
 pub fn elev_3() -> Vec<BoxShadow> {
-    if is_dark() {
-        vec![
-            drop_shadow(alpha(p().veil, 0.35), 1., 3.),
-            drop_shadow(alpha(p().veil, 0.40), 6., 12.),
-            inner_hairline(alpha(p().ink, FLOAT_EDGE)),
-        ]
-    } else {
-        vec![
-            light_edge(0.16, 2.),
-            drop_shadow(alpha(p().veil, 0.16), 3., 8.),
-        ]
-    }
+    Vec::new()
 }
-
-/// A window drawn on a page's lights (the welcome page's pictures): over a colored ground, so
-/// deeper than what floats over the app's own surfaces, with a near drop and a far one.
+/// Welcome page window preview: shadowless Smooth glass.
 pub fn elev_window() -> Vec<BoxShadow> {
-    let (near, far) = if is_dark() {
-        (0.22, 0.42)
-    } else {
-        (0.10, 0.20)
-    };
-    vec![
-        hairline(line()),
-        drop_shadow(alpha(p().veil, near), 2., 4.),
-        drop_shadow(alpha(p().veil, far), 14., 20.),
-    ]
+    Vec::new()
 }
 
 // --- Segmented controls (view switcher, search scope) ---
 
-/// The groove the segments sit in. It is recessed (darker than its background) so the selected
-/// segment reads as a raised pill; the dark theme darkens instead of lightening, because the
-/// thumb there is the overlay gray.
+/// The groove the segments sit in: Smooth `track` (`white @ 12%` dark, `black @ 8%` light).
 pub fn segment_track() -> Rgba {
-    if is_dark() {
-        alpha(hex(0x000000), 0.22)
-    } else {
-        alpha(p().ink, 0.06)
-    }
+    glass_track()
 }
-/// The selected segment: white in the light theme, the overlay gray in the dark one.
+/// The selected segment: Smooth `raised` (`white @ 17%` dark, `white @ 88%` light).
 pub fn segment_thumb() -> Rgba {
-    p().overlay
+    glass_raised()
 }
-/// The selected segment in a panel: in the dark theme [`segment_thumb`] is the panel's own color
-/// and looks like a gap in the track, so this is a step lighter.
+/// The selected segment in a panel.
 pub fn segment_thumb_on_overlay() -> Rgba {
-    if is_dark() {
-        blend(overlay(), text(), 0.08)
-    } else {
-        segment_thumb()
-    }
+    glass_raised()
 }
-/// The selected segment's lift: a hairline and a 1 px soft shadow.
+/// The selected segment's lift: flat & shadowless per Smooth spec.
 pub fn elev_thumb() -> Vec<BoxShadow> {
-    vec![
-        hairline(line()),
-        drop_shadow(alpha(p().veil, if is_dark() { 0.3 } else { 0.08 }), 1., 2.),
-    ]
+    Vec::new()
 }
 
 // --- File icons ---
@@ -2978,101 +2957,29 @@ mod tests {
         assert_eq!(pack(same), 0x8e4ec6);
     }
 
-    /// How much the shadows darken the paper `d` px outside an element's edge, `lift` px of the
-    /// shadows' offset turned away from it (0 at the sides, the offset at the top), the way the
-    /// shader does it: each layer is a Gaussian blurred rectangle (sigma `blur_radius`).
-    fn shadow_darkness(shadows: &[BoxShadow], d: f32, top: bool) -> f32 {
-        // The shader's erf approximation.
-        let erf = |x: f32| {
-            let a = x.abs();
-            let t = (1. + (0.278_393 + (0.230_389 + 0.078_108 * a * a) * a) * a).powi(4);
-            x.signum() * (1. - 1. / t)
-        };
-        let clear = shadows.iter().fold(1., |clear, s| {
-            let lift = if top { f32::from(s.offset.y) } else { 0. };
-            let sigma = f32::from(s.blur_radius);
-            let cover = f32::midpoint(
-                1.,
-                erf(-(d + lift) / sigma * std::f32::consts::FRAC_1_SQRT_2),
-            );
-            clear * (1. - s.color.a * cover)
-        });
-        1. - clear
-    }
-
-    /// Light floating surfaces have no drawn line at the edge (#403): at most two layers, all of
-    /// them blurred, so the edge pixel is less than twice as dark as the one beside it (the old
-    /// hairline was more than twice). The edge still darkens the paper enough on every side to
-    /// set white apart from white, and more for higher surfaces.
+    /// Smooth spec: floating surfaces (dialogs, menus, popovers, tooltips, cards, paper) are
+    /// completely shadowless (0% shadows, 0% rim borders) in both light and dark modes.
     #[test]
-    fn light_floating_edges_are_shadows_not_lines() {
-        set_dark(false);
-        let levels = [
-            ("dialog", elev_3()),
-            ("menu", elev_menu()),
-            ("float", elev_float()),
-            ("tooltip", elev_tooltip()),
-        ];
-        let mut above = f32::MAX;
-        for (name, shadows) in &levels {
-            assert!(shadows.len() <= 2, "{name}: no more layers than before");
-            for s in shadows {
-                assert!(!s.inset && s.spread_radius == px(0.), "{name}: no ring");
-                assert!(s.blur_radius >= px(1.), "{name}: every layer is soft");
-            }
-            for top in [false, true] {
-                let edge = shadow_darkness(shadows, 0.5, top);
-                let next = shadow_darkness(shadows, 1.5, top);
-                assert!(
-                    edge >= 0.065,
-                    "{name} (top {top}): edge {edge:.3} separates"
-                );
-                assert!(
-                    next * 2. > edge,
-                    "{name} (top {top}): {edge:.3} then {next:.3}"
-                );
-            }
-            let side = shadow_darkness(shadows, 0.5, false);
-            assert!(
-                side < above,
-                "{name}: lighter than the level above ({side:.3})"
-            );
-            above = side;
-        }
-    }
-
-    /// Dark menus have no black outline (#798): a contact shadow under a wider ambient one, the
-    /// shape dialogs got in #403, and a faint lit inner edge. The popup window's room for the
-    /// shadow holds it: what its edge cuts off darkens by well under 1%.
-    #[test]
-    fn dark_menus_have_soft_shadows_and_no_outline() {
-        set_dark(true);
-        for style in [DarkStyle::Black, DarkStyle::Gray, DarkStyle::Pure] {
-            set_dark_style(style);
-            let shadows = elev_menu();
-            for s in &shadows {
-                assert!(
-                    s.inset || s.spread_radius == px(0.),
-                    "{style:?}:no ring around the menu: {s:?}"
-                );
-            }
-            let drops: Vec<BoxShadow> = shadows.iter().filter(|s| !s.inset).cloned().collect();
-            assert_eq!(drops.len(), 2, "{style:?}:contact and ambient");
-            assert!(
-                drops.iter().all(|s| s.blur_radius >= px(2.)),
-                "{style:?}:every layer is soft"
-            );
-            let edge = shadows.iter().find(|s| s.inset).expect("a lit inner edge");
-            assert!(edge.color.a < 0.11, "{style:?}:a faint edge");
-            for (room, top) in [
-                (crate::popup::SHADOW_TOP, true),
-                (crate::popup::SHADOW_X, false),
+    fn smooth_surfaces_are_shadowless_in_light_and_dark() {
+        for dark in [false, true] {
+            set_dark(dark);
+            for (name, shadows) in [
+                ("elev_1", elev_1()),
+                ("elev_2", elev_2()),
+                ("elev_3", elev_3()),
+                ("elev_menu", elev_menu()),
+                ("elev_float", elev_float()),
+                ("elev_tooltip", elev_tooltip()),
+                ("elev_thumb", elev_thumb()),
+                ("elev_window", elev_window()),
             ] {
-                let cut = shadow_darkness(&drops, room, top);
-                assert!(cut < 0.01, "{style:?}:{cut:.4} cut off {room} px out");
+                assert!(
+                    shadows.is_empty(),
+                    "dark={dark} {name} should have no drop shadows or rim borders"
+                );
             }
         }
-        set_dark_style(DarkStyle::Black);
+        set_dark(false);
     }
 
     /// Pure black is #000000 from edge to edge whatever material, tint and frame are set, with

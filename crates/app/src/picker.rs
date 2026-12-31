@@ -46,6 +46,7 @@ actions!(
     [
         PickerMoveUp,
         PickerMoveDown,
+        PickerMoveLeft,
         PickerExtendUp,
         PickerExtendDown,
         PickerMoveHome,
@@ -62,6 +63,7 @@ actions!(
         PickerFocusFilter,
         PickerNewFolder,
         PickerSelectAll,
+        PickerTogglePreview,
         PickerConfirm,
         PickerCancel,
     ]
@@ -69,6 +71,7 @@ actions!(
 
 const CONTEXT: &str = "ArkePicker";
 const PAGE_STEP: usize = 12;
+pub(super) const GRID_COLS: usize = 4;
 
 /// Registers keyboard shortcuts for the Arke Picker modal window.
 pub(crate) fn bind_keys(cx: &mut App) {
@@ -76,6 +79,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("up", PickerMoveUp, ctx),
         KeyBinding::new("down", PickerMoveDown, ctx),
+        KeyBinding::new("left", PickerMoveLeft, ctx),
         KeyBinding::new("shift-up", PickerExtendUp, ctx),
         KeyBinding::new("shift-down", PickerExtendDown, ctx),
         KeyBinding::new("home", PickerMoveHome, ctx),
@@ -95,8 +99,18 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-f", PickerFocusFilter, ctx),
         KeyBinding::new("ctrl-shift-n", PickerNewFolder, ctx),
         KeyBinding::new("ctrl-a", PickerSelectAll, ctx),
+        KeyBinding::new("alt-p", PickerTogglePreview, ctx),
         KeyBinding::new("escape", PickerCancel, ctx),
     ]);
+}
+
+/// Display layout for items in Arke Picker: crisp sortable details list or visual thumbnail grid.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PickerViewMode {
+    #[default]
+    Details,
+    Grid,
 }
 
 /// Callback invoked at most once when the picker finishes (confirmed, cancelled, or window closed).
@@ -161,6 +175,10 @@ pub(crate) struct PickerView {
     pub(super) show_hidden: bool,
     /// Whether the sort options popover is open.
     pub(super) sort_menu_open: bool,
+    /// Details list vs visual thumbnail grid.
+    pub(super) view_mode: PickerViewMode,
+    /// Whether the right-side live preview glass island is visible.
+    pub(super) preview_open: bool,
     /// Whether the path bar is currently in inline-edit mode.
     pub(super) editing_path: bool,
     /// Whether the inline New Folder bar is open.
@@ -215,10 +233,24 @@ pub(crate) fn open(
         .owner_hwnd
         .filter(|&h| h != 0)
         .map(WindowRef::from_raw);
-    let width = theme::scaled_px(960.);
-    let height = theme::scaled_px(640.);
-    let min_w = theme::scaled_px(700.);
-    let min_h = theme::scaled_px(460.);
+    let material = SettingsStore::global(cx).read(cx).settings.material;
+    let window_background = if theme::mica_available()
+        && material != crate::settings::Material::Solid
+    {
+        match material {
+            crate::settings::Material::Acrylic => gpui::WindowBackgroundAppearance::AcrylicBackdrop,
+            crate::settings::Material::MicaAlt => gpui::WindowBackgroundAppearance::MicaAltBackdrop,
+            crate::settings::Material::Mica | crate::settings::Material::Solid => {
+                gpui::WindowBackgroundAppearance::MicaBackdrop
+            }
+        }
+    } else {
+        gpui::WindowBackgroundAppearance::Opaque
+    };
+    let width = theme::scaled_px(1040.);
+    let height = theme::scaled_px(680.);
+    let min_w = theme::scaled_px(720.);
+    let min_h = theme::scaled_px(480.);
     let bounds = Bounds::centered(None, size(width, height), cx);
 
     let done_cell = Rc::new(RefCell::new(Some(Box::new(on_done) as DoneCallback)));
@@ -235,14 +267,11 @@ pub(crate) fn open(
             focus: true,
             app_id: crate::app_windows::window_app_id(),
             window_min_size: Some(size(min_w, min_h)),
-            window_background: if theme::mica() {
-                gpui::WindowBackgroundAppearance::MicaBackdrop
-            } else {
-                gpui::WindowBackgroundAppearance::Opaque
-            },
+            window_background,
             ..Default::default()
         },
         move |window, cx| {
+            crate::workspace::apply_theme(window, cx);
             if let Some(child_ref) = window_ref(window) {
                 crate::platform::sys::label_app_window(child_ref);
                 crate::platform::sys::present_picker_window(child_ref, owner_ref, true);
@@ -419,22 +448,28 @@ impl PickerView {
         );
         let media = MediaStore::global(&services, cx);
 
-        let mut subscriptions = Vec::new();
-        subscriptions.push(cx.subscribe_in(&path_input, window, Self::on_path_input));
-        subscriptions.push(cx.subscribe_in(&filter_input, window, Self::on_filter_input));
-        subscriptions.push(cx.subscribe_in(&name_input, window, Self::on_name_input));
-        subscriptions.push(cx.subscribe_in(&new_folder_input, window, Self::on_new_folder_input));
-        subscriptions.push(cx.observe(&media, |_, _, cx| cx.notify()));
+        let settings_store = SettingsStore::global(cx);
+        let subscriptions = vec![
+            cx.subscribe_in(&path_input, window, Self::on_path_input),
+            cx.subscribe_in(&filter_input, window, Self::on_filter_input),
+            cx.subscribe_in(&name_input, window, Self::on_name_input),
+            cx.subscribe_in(&new_folder_input, window, Self::on_new_folder_input),
+            cx.observe(&media, |_, _, cx| cx.notify()),
+            cx.observe_in(&settings_store, window, |_, _, window, cx| {
+                crate::workspace::apply_theme(window, cx);
+                cx.notify();
+            }),
+        ];
 
         let (favorites, recents) = read_sidebar_settings(&request, cx);
-        let sort = if persist_last_dir {
-            load_picker_prefs().to_sort_spec()
+        let prefs = if persist_last_dir {
+            load_picker_prefs()
         } else {
-            SortSpec {
-                always_first: true,
-                ..SortSpec::default()
-            }
+            PickerPrefs::default()
         };
+        let sort = prefs.to_sort_spec();
+        let view_mode = prefs.view_mode;
+        let preview_open = prefs.preview_open;
         let show_hidden =
             request.show_hidden || SettingsStore::global(cx).read(cx).settings.show_hidden;
 
@@ -460,6 +495,8 @@ impl PickerView {
             sort,
             show_hidden,
             sort_menu_open: false,
+            view_mode,
+            preview_open,
             editing_path: false,
             creating_folder: false,
             overwrite: None,
@@ -600,14 +637,52 @@ impl PickerView {
         }
     }
 
+    /// Switches between Details view and visual Thumbnail Grid view.
+    pub(crate) fn set_view_mode(&mut self, mode: PickerViewMode, cx: &mut Context<Self>) {
+        if self.view_mode != mode {
+            self.view_mode = mode;
+            self.save_prefs();
+            cx.notify();
+        }
+    }
+
+    /// Toggles the right-hand Live Preview glass island.
+    pub(crate) fn toggle_preview(&mut self, cx: &mut Context<Self>) {
+        self.preview_open = !self.preview_open;
+        self.save_prefs();
+        cx.notify();
+    }
+
+    /// Number of virtualized rows rendered by `uniform_list` (1 item per row in Details,
+    /// `GRID_COLS` tiles per row in Grid).
+    pub(super) const fn list_row_count(&self) -> usize {
+        match self.view_mode {
+            PickerViewMode::Details => self.visible.len(),
+            PickerViewMode::Grid => self.visible.len().div_ceil(GRID_COLS),
+        }
+    }
+
+    /// Maps an item index in `self.visible` to its virtualized row index in `uniform_list`.
+    pub(super) const fn scroll_row_for(&self, vis_ix: usize) -> usize {
+        match self.view_mode {
+            PickerViewMode::Details => vis_ix,
+            PickerViewMode::Grid => vis_ix / GRID_COLS,
+        }
+    }
+
+    fn save_prefs(&self) {
+        if !self.persist_last_dir {
+            return;
+        }
+        let prefs = PickerPrefs::from_view(self);
+        let _ = std::thread::Builder::new()
+            .name("picker-prefs".to_owned())
+            .spawn(move || save_picker_prefs(&prefs));
+    }
+
     fn apply_sort(&mut self, cx: &mut Context<Self>) {
         let spec = self.sort;
-        if self.persist_last_dir {
-            let prefs = PickerPrefs::from_sort_spec(spec);
-            let _ = std::thread::Builder::new()
-                .name("picker-prefs".to_owned())
-                .spawn(move || save_picker_prefs(&prefs));
-        }
+        self.save_prefs();
         if let Some(sorted) = arke_core::service::resort_at_once(&self.entries, spec) {
             self.entries = Arc::new(sorted);
             self.rebuild_visible(cx);
@@ -761,7 +836,8 @@ impl PickerView {
         self.selected.insert(vis_ix);
         self.overwrite = None;
         self.status_error = None;
-        self.scroll.scroll_to_item(vis_ix, ScrollStrategy::Nearest);
+        self.scroll
+            .scroll_to_item(self.scroll_row_for(vis_ix), ScrollStrategy::Nearest);
         if self.request.mode.is_save()
             && let Some(entry) = self.entry_at(vis_ix)
             && !entry.is_dir_like()
@@ -786,7 +862,8 @@ impl PickerView {
         if !self.selected.remove(&vis_ix) {
             self.selected.insert(vis_ix);
         }
-        self.scroll.scroll_to_item(vis_ix, ScrollStrategy::Nearest);
+        self.scroll
+            .scroll_to_item(self.scroll_row_for(vis_ix), ScrollStrategy::Nearest);
         cx.notify();
     }
 
@@ -809,7 +886,8 @@ impl PickerView {
             self.selected.insert(ix);
         }
         self.cursor = Some(vis_ix);
-        self.scroll.scroll_to_item(vis_ix, ScrollStrategy::Nearest);
+        self.scroll
+            .scroll_to_item(self.scroll_row_for(vis_ix), ScrollStrategy::Nearest);
         cx.notify();
     }
 
@@ -1262,6 +1340,14 @@ impl PickerView {
         self.sort
     }
 
+    pub(crate) const fn view_mode(&self) -> PickerViewMode {
+        self.view_mode
+    }
+
+    pub(crate) const fn preview_open(&self) -> bool {
+        self.preview_open
+    }
+
     pub(crate) fn set_filter_query(&mut self, query: &str, cx: &mut Context<Self>) {
         self.filter_input
             .update(cx, |input, cx| input.set_text(query, cx));
@@ -1383,6 +1469,10 @@ struct PickerPrefs {
     ascending: bool,
     #[serde(default = "default_true")]
     always_first: bool,
+    #[serde(default)]
+    view_mode: PickerViewMode,
+    #[serde(default)]
+    preview_open: bool,
 }
 
 const fn default_true() -> bool {
@@ -1395,16 +1485,20 @@ impl Default for PickerPrefs {
             column: SortColumn::Name,
             ascending: true,
             always_first: true,
+            view_mode: PickerViewMode::Details,
+            preview_open: false,
         }
     }
 }
 
 impl PickerPrefs {
-    const fn from_sort_spec(spec: SortSpec) -> Self {
+    const fn from_view(view: &PickerView) -> Self {
         Self {
-            column: spec.column,
-            ascending: spec.ascending,
-            always_first: spec.always_first,
+            column: view.sort.column,
+            ascending: view.sort.ascending,
+            always_first: view.sort.always_first,
+            view_mode: view.view_mode,
+            preview_open: view.preview_open,
         }
     }
 

@@ -315,6 +315,68 @@ fn sorting_reorders_entries_by_size_and_name(cx: &mut TestAppContext) {
     );
 }
 
+#[gpui::test]
+fn grid_view_and_preview_toggle_preserve_selection_and_confirm(cx: &mut TestAppContext) {
+    let req = PickerRequest {
+        mode: PickerMode::OpenFile,
+        start_dir: Some(PathBuf::from(r"C:\work")),
+        ..PickerRequest::default()
+    };
+    let (view, reply_slot, vcx) = setup_picker(cx, picker_fs(), req);
+
+    // Switch to Grid view and toggle preview pane on.
+    view.update(vcx, |this, cx| {
+        this.set_view_mode(crate::picker::PickerViewMode::Grid, cx);
+        this.toggle_preview(cx);
+    });
+    vcx.run_until_parked();
+
+    assert_eq!(
+        view.read_with(vcx, |this, _| this.view_mode()),
+        crate::picker::PickerViewMode::Grid
+    );
+    assert!(view.read_with(vcx, |this, _| this.preview_open()));
+
+    // In 4-column Grid view, MoveDown jumps one visual row (index 0 "sub" -> index 4 "photo.png").
+    vcx.dispatch_action(PickerMoveDown);
+    vcx.dispatch_action(PickerEnter);
+    vcx.run_until_parked();
+
+    let reply = reply_slot
+        .borrow()
+        .clone()
+        .expect("grid confirm produces reply");
+    assert!(reply.ok);
+    assert_eq!(reply.paths, vec![Path::new(r"C:\work").join("photo.png")]);
+}
+
+#[test]
+fn apply_smooth_preset_writes_and_reloads_exact_smooth_settings() {
+    let dir = std::env::temp_dir().join(format!(
+        "arke-smooth-preset-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("settings.json");
+
+    crate::settings::apply_smooth_preset(&path).unwrap();
+    let loaded = crate::settings::load(&path).expect("settings reload cleanly");
+    assert_eq!(loaded.theme, crate::settings::ThemeMode::System);
+    assert_eq!(loaded.accent, crate::settings::Accent::Windows);
+    assert_eq!(loaded.material, crate::settings::Material::Acrylic);
+    assert_eq!(loaded.tint, crate::settings::Tint::Accent);
+    assert_eq!(loaded.dark_shade, crate::settings::DarkShade::Black);
+    assert!(loaded.font.is_empty());
+    assert_eq!(loaded.font_weight, 600);
+    assert_eq!(loaded.ui_scale, 100);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 struct DummyApiEnv;
 
 impl api::Env for DummyApiEnv {

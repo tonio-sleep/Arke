@@ -59,13 +59,15 @@ fn reg_sz(text: &str) -> RegValue {
 
 /// Decodes a `REG_SZ` value back into a Rust string (trimming trailing NULs).
 fn decode_reg_sz(value: &RegValue) -> Option<String> {
-    if value.kind != REG_SZ || value.data.len() % 2 != 0 {
+    if value.kind != REG_SZ || !value.data.len().is_multiple_of(2) {
         return None;
     }
     let mut units: Vec<u16> = value
         .data
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&pair| u16::from_le_bytes(pair))
         .collect();
     while units.last() == Some(&0) {
         units.pop();

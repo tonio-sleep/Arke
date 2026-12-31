@@ -264,23 +264,24 @@ impl Button {
             .rounded(look.radius)
             .whitespace_nowrap()
             .text_size(look.text_size)
+            .font_weight(theme::FW_STRONG)
             .text_color(look.text)
             .focus_visible(|s| s.shadow(theme::focus_ring()))
             .map(|d| match (style, enabled) {
                 // A filled button that can't be used turns gray rather than fading: a faded
-                // accent lets Mica show through and still reads as the one to press.
+                // accent lets Acrylic/Mica show through and still reads as the one to press.
                 (ButtonVariant::Primary | ButtonVariant::Danger, false) => {
                     d.bg(theme::fill_disabled())
                 }
                 (ButtonVariant::Primary, true) => d.bg(theme::signal()),
                 (ButtonVariant::Danger, true) => d.bg(theme::danger()),
-                (ButtonVariant::Standard, true) => d.border_1().border_color(theme::line_strong()),
-                (ButtonVariant::DangerOutline, true) => d.border_1().border_color(theme::danger()),
-                // An outline that can't be used keeps its shape, fainter.
+                // Smooth spec: borderless translucent button surfaces instead of boxy outlines.
+                (ButtonVariant::Standard, true) => d.bg(theme::glass_track()),
+                (ButtonVariant::DangerOutline, true) => d.bg(theme::danger_wash(false)),
                 (ButtonVariant::Standard | ButtonVariant::DangerOutline, false) => {
-                    d.border_1().border_color(theme::line())
+                    d.bg(theme::glass_card())
                 }
-                (ButtonVariant::Soft, _) => d.bg(theme::wash()),
+                (ButtonVariant::Soft, _) => d.bg(theme::glass_hover()),
                 (ButtonVariant::Subtle | ButtonVariant::Quiet | ButtonVariant::QuietDanger, _) => d,
             })
             .when(enabled, |d| {
