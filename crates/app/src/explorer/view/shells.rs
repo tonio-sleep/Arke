@@ -109,9 +109,7 @@ pub(crate) fn tile_shell(
         .gap(theme::s_6())
         .rounded(theme::r_row())
         .border_1()
-        .border_color(if smooth_selected {
-            theme::signal()
-        } else if ring && focused {
+        .border_color(if smooth_selected || (ring && focused) {
             theme::signal_line()
         } else {
             theme::clear()

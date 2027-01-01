@@ -675,3 +675,70 @@ fn smart_query_syntax_filters_by_extension_kind_and_exclusion(cx: &mut TestAppCo
         vec!["photo.png".to_owned()]
     );
 }
+
+#[gpui::test]
+fn grid_metrics_stay_uniform_and_sidebar_deduplicates_places(cx: &mut TestAppContext) {
+    let req = PickerRequest {
+        mode: PickerMode::OpenFolder,
+        start_dir: Some(PathBuf::from(r"C:\work")),
+        ..PickerRequest::default()
+    };
+    let (view, _reply_slot, vcx) = setup_picker(cx, picker_fs(), req);
+
+    // Folder picker defaults to visual Grid mode with uniform fixed-width columns.
+    assert_eq!(
+        view.read_with(vcx, |this, _| this.view_mode()),
+        crate::picker::PickerViewMode::Grid
+    );
+    let (cols, tile_w, gap, side_pad) = view.read_with(vcx, |this, _| this.grid_metrics());
+    assert!((3..=8).contains(&cols), "unexpected cols={cols}");
+    assert!(
+        f32::from(tile_w) >= 96.,
+        "tile_w should be fixed and readable, got {tile_w:?}"
+    );
+    assert!(f32::from(gap) > 0.);
+    assert!(f32::from(side_pad) >= 12.);
+
+    // Merging OS places upgrades matching Favorites' icons and removes duplicates from Places
+    // and Recent so no folder ever appears in two sidebar sections.
+    view.update(vcx, |this, _| {
+        this.favorites = vec![crate::picker::SidebarItem {
+            label: "Downloads".to_owned(),
+            path: PathBuf::from(r"C:\Users\me\Downloads"),
+            icon: crate::assets::Icon::Folder,
+        }];
+        this.recents = vec![
+            crate::picker::SidebarItem {
+                label: "Downloads".to_owned(),
+                path: PathBuf::from(r"C:\Users\me\Downloads"),
+                icon: crate::assets::Icon::Folder,
+            },
+            crate::picker::SidebarItem {
+                label: "Projects".to_owned(),
+                path: PathBuf::from(r"C:\Projects"),
+                icon: crate::assets::Icon::Folder,
+            },
+        ];
+        this.merge_sidebar_places(vec![
+            crate::shell::Place {
+                label: "Downloads".to_owned(),
+                path: PathBuf::from(r"C:\Users\me\Downloads"),
+                kind: crate::shell::PlaceKind::Folder(crate::shell::KnownFolder::Downloads),
+            },
+            crate::shell::Place {
+                label: "Documents".to_owned(),
+                path: PathBuf::from(r"C:\Users\me\Documents"),
+                kind: crate::shell::PlaceKind::Folder(crate::shell::KnownFolder::Documents),
+            },
+        ]);
+    });
+
+    view.read_with(vcx, |this, _| {
+        assert_eq!(this.favorites.len(), 1);
+        assert_eq!(this.favorites[0].icon, crate::assets::Icon::KfDownload);
+        assert_eq!(this.quick_places.len(), 1);
+        assert_eq!(this.quick_places[0].label, "Documents");
+        assert_eq!(this.recents.len(), 1);
+        assert_eq!(this.recents[0].label, "Projects");
+    });
+}

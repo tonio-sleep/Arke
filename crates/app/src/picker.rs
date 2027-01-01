@@ -14,7 +14,7 @@
 pub(crate) mod cli;
 mod view;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -30,8 +30,8 @@ use arke_core::{
 };
 use gpui::{
     App, AppContext as _, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable,
-    KeyBinding, ScrollStrategy, Subscription, TitlebarOptions, UniformListScrollHandle, Window,
-    WindowBounds, WindowHandle, WindowOptions, actions, size,
+    KeyBinding, Pixels, ScrollStrategy, Subscription, TitlebarOptions, UniformListScrollHandle,
+    Window, WindowBounds, WindowHandle, WindowOptions, actions, px, size,
 };
 use serde::{Deserialize, Serialize};
 
@@ -81,7 +81,6 @@ actions!(
 pub(super) const CONTEXT: &str = "ArkePicker";
 pub(super) const LIST_CONTEXT: &str = "ArkePickerList";
 const PAGE_STEP: usize = 12;
-pub(super) const GRID_COLS: usize = 4;
 
 /// Registers keyboard shortcuts for the Arke Picker modal window.
 ///
@@ -303,6 +302,7 @@ pub(crate) struct PickerView {
     pub(super) recents: Vec<SidebarItem>,
     pub(super) list_focus: FocusHandle,
     pub(super) scroll: UniformListScrollHandle,
+    pub(super) list_width: Rc<Cell<Pixels>>,
     pub(super) path_input: Entity<TextInput>,
     pub(super) filter_input: Entity<TextInput>,
     pub(super) name_input: Entity<TextInput>,
@@ -649,6 +649,7 @@ impl PickerView {
             recents,
             list_focus,
             scroll: UniformListScrollHandle::new(),
+            list_width: Rc::new(Cell::new(px(0.))),
             path_input,
             filter_input,
             name_input,
@@ -692,25 +693,7 @@ impl PickerView {
         cx.spawn(async move |entity, cx| {
             if let Some(places) = places_task.await {
                 let _ = entity.update(cx, |this, cx| {
-                    let (quick, drives) = split_places(places);
-                    this.quick_places = quick;
-                    this.drives = drives;
-                    // Deduplicate recents against newly arrived quick places / drives so the
-                    // sidebar stays calm and uncluttered.
-                    let known: HashSet<&Path> = this
-                        .favorites
-                        .iter()
-                        .chain(&this.quick_places)
-                        .chain(&this.drives)
-                        .map(|i| i.path.as_path())
-                        .collect();
-                    let deduped: Vec<SidebarItem> = this
-                        .recents
-                        .iter()
-                        .filter(|r| !known.contains(r.path.as_path()))
-                        .cloned()
-                        .collect();
-                    this.recents = deduped;
+                    this.merge_sidebar_places(places);
                     cx.notify();
                 });
             }
@@ -720,6 +703,42 @@ impl PickerView {
         this.load_dir(initial_dir, PickerNav::Replace, cx);
         this.focus_initial(window, cx);
         this
+    }
+
+    /// Merges OS known folders and drives into the sidebar:
+    /// - Upgrades matching Favorites with their proper colored OS known-folder icons
+    /// - Deduplicates Places against Favorites and Recent against all sections so no folder
+    ///   ever appears twice or lights up in two sections simultaneously.
+    pub(crate) fn merge_sidebar_places(&mut self, places: Vec<Place>) {
+        let (quick, drives) = split_places(places);
+        for fav in &mut self.favorites {
+            if let Some(matched) = quick
+                .iter()
+                .chain(&drives)
+                .find(|p| arke_core::path::same(&p.path, &fav.path))
+            {
+                fav.icon = matched.icon;
+            }
+        }
+        self.quick_places = quick
+            .into_iter()
+            .filter(|q| {
+                !self
+                    .favorites
+                    .iter()
+                    .any(|f| arke_core::path::same(&f.path, &q.path))
+            })
+            .collect();
+        self.drives = drives;
+        let all_known: Vec<PathBuf> = self
+            .favorites
+            .iter()
+            .chain(&self.quick_places)
+            .chain(&self.drives)
+            .map(|i| i.path.clone())
+            .collect();
+        self.recents
+            .retain(|r| !all_known.iter().any(|k| arke_core::path::same(k, &r.path)));
     }
 
     pub(super) fn focus_initial(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -981,14 +1000,38 @@ impl PickerView {
         }
     }
 
-    /// Responsive column count for Grid view: 5 calm square tiles when Preview is closed,
-    /// 4 balanced tiles when the right-side Preview glass island is open.
-    pub(super) const fn grid_cols(&self) -> usize {
-        if self.preview_open {
-            GRID_COLS
+    /// Computes responsive, ruler-straight grid metrics `(cols, tile_w, gap, side_pad)` from the
+    /// live-measured list container width. Every tile receives an explicit fixed pixel width
+    /// (`tile_w`) with `.flex_none()` so long unbroken folder names never stretch a column.
+    pub(crate) fn grid_metrics(&self) -> (usize, Pixels, Pixels, Pixels) {
+        let gap = theme::s_8();
+        let min_pad = theme::s_12();
+        let raw_w = self.list_width.get();
+        let avail = if raw_w > px(120.) {
+            raw_w
+        } else if self.preview_open {
+            theme::scaled_px(568.)
         } else {
-            GRID_COLS + 1
-        }
+            theme::scaled_px(832.)
+        };
+        let inner = (avail - min_pad * 2.).max(theme::scaled_px(320.));
+        let target = theme::scaled_px(114.);
+        let cols = (((f32::from(inner) + f32::from(gap)) / (f32::from(target) + f32::from(gap)))
+            .floor() as usize)
+            .clamp(3, 8);
+        let tile_w = px(
+            ((f32::from(inner) - f32::from(gap) * (cols.saturating_sub(1)) as f32) / cols as f32)
+                .floor()
+                .max(96.),
+        );
+        let used = tile_w * cols as f32 + gap * (cols.saturating_sub(1)) as f32;
+        let side_pad = ((avail - used) / 2.).floor().max(min_pad);
+        (cols, tile_w, gap, side_pad)
+    }
+
+    /// Responsive column count for Grid view derived from [`Self::grid_metrics`].
+    pub(super) fn grid_cols(&self) -> usize {
+        self.grid_metrics().0
     }
 
     /// Number of virtualized rows rendered by `uniform_list` (1 item per row in Details,
@@ -1003,7 +1046,7 @@ impl PickerView {
     }
 
     /// Maps an item index to its virtualized row index in `uniform_list`.
-    pub(super) const fn scroll_row_for(&self, vis_ix: usize) -> usize {
+    pub(super) fn scroll_row_for(&self, vis_ix: usize) -> usize {
         match self.view_mode {
             PickerViewMode::Details => vis_ix,
             PickerViewMode::Grid => vis_ix / self.grid_cols(),

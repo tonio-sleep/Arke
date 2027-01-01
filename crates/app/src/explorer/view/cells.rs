@@ -88,9 +88,7 @@ pub(crate) fn row_wash(
         .bottom(inset)
         .rounded(theme::r_row())
         .border_1()
-        .border_color(if smooth_selected {
-            theme::signal()
-        } else if is_cursor && focused {
+        .border_color(if smooth_selected || (is_cursor && focused) {
             theme::signal_line()
         } else {
             theme::clear()
