@@ -102,6 +102,16 @@ pub(crate) fn row_wash(
                 theme::list_selection(focused)
             })
         })
+        .when(smooth_selected, |d| {
+            d.flex().items_center().child(
+                div()
+                    .ml(theme::s_2())
+                    .w(theme::s_2())
+                    .h(theme::s_16())
+                    .rounded(theme::R_FULL)
+                    .bg(theme::signal()),
+            )
+        })
         .when(!is_selected, |d| {
             d.group_hover(group.clone(), |s| s.bg(theme::wash()))
         })

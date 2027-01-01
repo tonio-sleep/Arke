@@ -120,7 +120,12 @@ fn open_folder_cancel_and_confirm(cx: &mut TestAppContext) {
         start_dir: Some(PathBuf::from(r"C:\work")),
         ..PickerRequest::default()
     };
-    let (_view, reply_slot, vcx) = setup_picker(cx, picker_fs(), req);
+    let (view, reply_slot, vcx) = setup_picker(cx, picker_fs(), req);
+    assert_eq!(
+        view.read_with(vcx, |this, _| this.view_mode()),
+        crate::picker::PickerViewMode::Grid,
+        "folder picking should default to visual Grid view"
+    );
 
     vcx.dispatch_action(PickerCancel);
     vcx.run_until_parked();

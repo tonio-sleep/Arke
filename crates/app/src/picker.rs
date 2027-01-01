@@ -599,7 +599,11 @@ impl PickerView {
             PickerPrefs::default()
         };
         let sort = prefs.to_sort_spec();
-        let view_mode = prefs.view_mode;
+        let view_mode = if request.mode.is_folder() {
+            prefs.folder_view_mode
+        } else {
+            prefs.view_mode
+        };
         let preview_open = prefs.preview_open;
         let show_hidden =
             request.show_hidden || SettingsStore::global(cx).read(cx).settings.show_hidden;
@@ -977,13 +981,24 @@ impl PickerView {
         }
     }
 
+    /// Responsive column count for Grid view: 5 calm square tiles when Preview is closed,
+    /// 4 balanced tiles when the right-side Preview glass island is open.
+    pub(super) const fn grid_cols(&self) -> usize {
+        if self.preview_open {
+            GRID_COLS
+        } else {
+            GRID_COLS + 1
+        }
+    }
+
     /// Number of virtualized rows rendered by `uniform_list` (1 item per row in Details,
-    /// `GRID_COLS` tiles per row in Grid).
+    /// `self.grid_cols()` tiles per row in Grid).
     pub(super) fn list_row_count(&self, cx: &App) -> usize {
         let count = self.item_count(cx);
+        let cols = self.grid_cols();
         match self.view_mode {
             PickerViewMode::Details => count,
-            PickerViewMode::Grid => count.div_ceil(GRID_COLS),
+            PickerViewMode::Grid => count.div_ceil(cols),
         }
     }
 
@@ -991,7 +1006,24 @@ impl PickerView {
     pub(super) const fn scroll_row_for(&self, vis_ix: usize) -> usize {
         match self.view_mode {
             PickerViewMode::Details => vis_ix,
-            PickerViewMode::Grid => vis_ix / GRID_COLS,
+            PickerViewMode::Grid => vis_ix / self.grid_cols(),
+        }
+    }
+
+    /// Human-readable name of the folder(s) that clicking Select Folder will confirm.
+    pub(super) fn selected_folder_target_label(&self, cx: &App) -> String {
+        let dirs: Vec<PathBuf> = self
+            .sorted_selected_items(cx)
+            .into_iter()
+            .filter(|(is_dir, _)| *is_dir)
+            .map(|(_, path)| path)
+            .collect();
+        if dirs.is_empty() {
+            leaf_label(&self.current_dir)
+        } else if dirs.len() == 1 || !self.request.multiple {
+            leaf_label(&dirs[0])
+        } else {
+            format!("{} folders selected", dirs.len())
         }
     }
 
@@ -1062,10 +1094,25 @@ impl PickerView {
         if !self.persist_last_dir {
             return;
         }
-        let prefs = PickerPrefs::from_view(self);
+        let is_folder = self.request.mode.is_folder();
+        let sort = self.sort;
+        let view_mode = self.view_mode;
+        let preview_open = self.preview_open;
         let _ = std::thread::Builder::new()
             .name("picker-prefs".to_owned())
-            .spawn(move || save_picker_prefs(&prefs));
+            .spawn(move || {
+                let mut prefs = load_picker_prefs();
+                prefs.column = sort.column;
+                prefs.ascending = sort.ascending;
+                prefs.always_first = sort.always_first;
+                if is_folder {
+                    prefs.folder_view_mode = view_mode;
+                } else {
+                    prefs.view_mode = view_mode;
+                }
+                prefs.preview_open = preview_open;
+                save_picker_prefs(&prefs);
+            });
     }
 
     fn apply_sort(&mut self, cx: &mut Context<Self>) {
@@ -2059,12 +2106,18 @@ struct PickerPrefs {
     always_first: bool,
     #[serde(default)]
     view_mode: PickerViewMode,
+    #[serde(default = "default_grid")]
+    folder_view_mode: PickerViewMode,
     #[serde(default)]
     preview_open: bool,
 }
 
 const fn default_true() -> bool {
     true
+}
+
+const fn default_grid() -> PickerViewMode {
+    PickerViewMode::Grid
 }
 
 impl Default for PickerPrefs {
@@ -2074,22 +2127,13 @@ impl Default for PickerPrefs {
             ascending: true,
             always_first: true,
             view_mode: PickerViewMode::Details,
+            folder_view_mode: PickerViewMode::Grid,
             preview_open: false,
         }
     }
 }
 
 impl PickerPrefs {
-    const fn from_view(view: &PickerView) -> Self {
-        Self {
-            column: view.sort.column,
-            ascending: view.sort.ascending,
-            always_first: view.sort.always_first,
-            view_mode: view.view_mode,
-            preview_open: view.preview_open,
-        }
-    }
-
     fn to_sort_spec(&self) -> SortSpec {
         SortSpec {
             column: self.column,

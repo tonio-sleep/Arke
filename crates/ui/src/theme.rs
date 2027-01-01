@@ -1713,9 +1713,9 @@ pub fn glass_divider() -> Rgba {
 pub fn glass_popover() -> Rgba {
     let h = accent_hue_deg();
     if is_dark() {
-        alpha(mix(hsl_rgba(h, 0.16, 0.085, 1.), hex(0xffffff), 0.11), 0.94)
+        alpha(mix(hsl_rgba(h, 0.18, 0.085, 1.), hex(0xffffff), 0.10), 0.91)
     } else {
-        alpha(mix(hsl_rgba(h, 0.24, 0.97, 1.), hex(0xffffff), 0.72), 0.94)
+        alpha(mix(hsl_rgba(h, 0.26, 0.97, 1.), hex(0xffffff), 0.72), 0.92)
     }
 }
 
@@ -1794,8 +1794,9 @@ pub fn here_line() -> Rgba {
     clear()
 }
 
-/// Paper (list, preview): near-clear Smooth glass island under Acrylic (`white @ 3.5%` dark,
-/// `white @ 36%` light) so the live-blurred wallpaper glows right through the file list.
+/// Paper (list, preview): floating Smooth glass island under Acrylic (`white @ 5.5%` dark,
+/// `white @ 42%` light) so the live-blurred wallpaper glows softly through while separating
+/// cleanly from the sidebar and outer frame.
 pub fn paper() -> Rgba {
     if white_paper() {
         return hex(WHITE);
@@ -1805,9 +1806,9 @@ pub fn paper() -> Rgba {
     }
     if acrylic() {
         return if is_dark() {
-            alpha(hex(0xffffff), 0.035)
+            alpha(hex(0xffffff), 0.055)
         } else {
-            alpha(hex(0xffffff), 0.36)
+            alpha(hex(0xffffff), 0.42)
         };
     }
     let base = paper_tint(2).unwrap_or_else(|| {

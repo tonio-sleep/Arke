@@ -123,6 +123,17 @@ pub(crate) fn tile_shell(
                 theme::list_selection(focused)
             })
         })
+        .when(smooth_selected, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .bottom(theme::s_2())
+                    .w(theme::s_24())
+                    .h(theme::s_2())
+                    .rounded(theme::R_FULL)
+                    .bg(theme::signal()),
+            )
+        })
         .when(!selected, |d| d.hover(|s| s.bg(theme::wash())))
 }
 

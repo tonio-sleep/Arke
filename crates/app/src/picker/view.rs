@@ -3,10 +3,9 @@
 // Additional terms under section 7 of the license: see NOTICE.
 
 //! Rendering for Arke Picker: Smooth-matched live-blur floating glass islands with zero drop
-//! shadows, zero visible borders, subtle 35%-ratio corners, full-color sidebar navigation with
-//! running accent indicators, unified quiet command strip with recursive Deep Search & smart kind
-//! pills, Details + Thumbnail Grid views with live thumbnails and default-app logos, optional
-//! right-side Live Preview glass island, and flat floating Sort/Filter popovers.
+//! shadows, zero visible borders, subtle 35%-ratio corners, airy 2-tier navigation + Deep Search
+//! header, calm floating visual Folder & Media Grid (default for folder picking), crisp Details
+//! list, optional Live Preview glass island, and flat floating Sort/Filter popovers.
 
 use std::ops::Range;
 
@@ -16,19 +15,18 @@ use arke_core::filetype::file_kind;
 use arke_core::format::{format_count, format_size_column, type_label};
 use gpui::{
     AnimationExt as _, AnyElement, Context, Focusable as _, FontWeight, InteractiveElement as _,
-    MouseButton, MouseDownEvent, Pixels, Render, SharedString, Window, div, img, prelude::*, svg,
-    uniform_list,
+    MouseButton, MouseDownEvent, Pixels, Render, SharedString, Window, div, img, prelude::*,
+    relative, svg, uniform_list,
 };
 
 use super::{
-    CONTEXT, GRID_COLS, LIST_CONTEXT, PAGE_STEP, PickerBack, PickerCancel, PickerConfirm,
-    PickerCopyPath, PickerEditPath, PickerEnter, PickerExtendDown, PickerExtendUp,
-    PickerFocusFilter, PickerForward, PickerGoUp, PickerKindFilter, PickerMoveDown, PickerMoveEnd,
-    PickerMoveHome, PickerMoveLeft, PickerMoveUp, PickerNav, PickerNewFolder,
-    PickerOpenSelectedFolder, PickerPageDown, PickerPageUp, PickerRefresh, PickerSelectAll,
-    PickerToggleDeepSearch, PickerToggleHidden, PickerTogglePreview, PickerView, PickerViewDetails,
-    PickerViewGrid, PickerViewMode, SidebarItem, default_cancel_label, default_ok_label,
-    default_title,
+    CONTEXT, LIST_CONTEXT, PAGE_STEP, PickerBack, PickerCancel, PickerConfirm, PickerCopyPath,
+    PickerEditPath, PickerEnter, PickerExtendDown, PickerExtendUp, PickerFocusFilter,
+    PickerForward, PickerGoUp, PickerKindFilter, PickerMoveDown, PickerMoveEnd, PickerMoveHome,
+    PickerMoveLeft, PickerMoveUp, PickerNav, PickerNewFolder, PickerOpenSelectedFolder,
+    PickerPageDown, PickerPageUp, PickerRefresh, PickerSelectAll, PickerToggleDeepSearch,
+    PickerToggleHidden, PickerTogglePreview, PickerView, PickerViewDetails, PickerViewGrid,
+    PickerViewMode, SidebarItem, default_cancel_label, default_ok_label, default_title,
 };
 use crate::assets::{self, Icon};
 use crate::chrome::ChromeExt as _;
@@ -60,7 +58,7 @@ impl Render for PickerView {
             // Global picker actions (safe while typing in any TextInput).
             .on_action(cx.listener(|this, _: &PickerMoveUp, _, cx| {
                 let step = if this.view_mode == PickerViewMode::Grid {
-                    -(GRID_COLS as isize)
+                    -(this.grid_cols() as isize)
                 } else {
                     -1
                 };
@@ -68,7 +66,7 @@ impl Render for PickerView {
             }))
             .on_action(cx.listener(|this, _: &PickerMoveDown, _, cx| {
                 let step = if this.view_mode == PickerViewMode::Grid {
-                    GRID_COLS as isize
+                    this.grid_cols() as isize
                 } else {
                     1
                 };
@@ -160,9 +158,23 @@ impl Render for PickerView {
 }
 
 impl PickerView {
-    /// Left floating Smooth glass island: calm window title + cleanly separated navigation groups
-    /// with full-color known-folder/drive icons and Smooth's tiny vertical accent indicator bar.
+    /// Left floating Smooth glass island: serene title + mode caption, cleanly spaced navigation
+    /// groups with full-color known-folder/drive icons, and Smooth's vertical accent running bar.
     fn render_sidebar_island(&self, title: &str, cx: &mut Context<Self>) -> AnyElement {
+        let subtitle = if self.request.mode.is_folder() {
+            if self.request.multiple {
+                "Choose one or more folders"
+            } else {
+                "Choose a folder"
+            }
+        } else if self.request.mode.is_save() {
+            "Choose save location"
+        } else if self.request.multiple {
+            "Choose one or more files"
+        } else {
+            "Choose a file"
+        };
+
         let mut nav = div()
             .id("picker-sidebar")
             .flex_1()
@@ -178,8 +190,7 @@ impl PickerView {
             nav = nav.child(self.render_sidebar_section("Favorites", "fav", &self.favorites, cx));
         }
         if !self.quick_places.is_empty() {
-            nav =
-                nav.child(self.render_sidebar_section("Folders", "quick", &self.quick_places, cx));
+            nav = nav.child(self.render_sidebar_section("Places", "quick", &self.quick_places, cx));
         }
         if !self.drives.is_empty() {
             nav = nav.child(self.render_sidebar_section("Drives", "drive", &self.drives, cx));
@@ -190,7 +201,7 @@ impl PickerView {
 
         div()
             .id("picker-sidebar-pane")
-            .w(theme::width_for_text(204.))
+            .w(theme::width_for_text(212.))
             .flex_none()
             .h_full()
             .rounded(theme::r_paper())
@@ -201,11 +212,13 @@ impl PickerView {
             .child(
                 div()
                     .id("picker-title-drag")
-                    .h(theme::h_bar())
                     .flex_none()
                     .flex()
-                    .items_center()
+                    .flex_col()
+                    .gap(theme::s_2())
                     .px(theme::s_16())
+                    .pt(theme::s_16())
+                    .pb(theme::s_12())
                     .caption_area(gpui::WindowControlArea::Drag)
                     .child(
                         div()
@@ -214,6 +227,13 @@ impl PickerView {
                             .text_color(theme::text())
                             .truncate()
                             .child(SharedString::from(title.to_owned())),
+                    )
+                    .child(
+                        div()
+                            .text_size(theme::fs_11())
+                            .text_color(theme::text_subtle())
+                            .truncate()
+                            .child(subtitle),
                     ),
             )
             .child(nav)
@@ -248,8 +268,8 @@ impl PickerView {
                 div()
                     .id((id_prefix, ix))
                     .relative()
-                    .h(theme::h_row_tight())
-                    .px(theme::s_8())
+                    .h(theme::scaled_px(32.))
+                    .px(theme::s_12())
                     .rounded(theme::r_row())
                     .flex()
                     .items_center()
@@ -268,12 +288,12 @@ impl PickerView {
                             window.focus(&this.list_focus, cx);
                         }),
                     )
-                    // Smooth's subtle line-style running indicator on the active sidebar place.
+                    // Smooth's subtle vertical line running indicator on the active sidebar place.
                     .when(active, |d| {
                         d.child(
                             div()
                                 .absolute()
-                                .left_0()
+                                .left(theme::s_2())
                                 .w(theme::s_2())
                                 .h(theme::s_16())
                                 .rounded(theme::R_FULL)
@@ -309,8 +329,8 @@ impl PickerView {
         section.into_any_element()
     }
 
-    /// Center floating Smooth glass island: unified command strip, optional Deep Search / Kind
-    /// pill bar, Details or Thumbnail Grid body, flat floating popovers, and calm action footer.
+    /// Center floating Smooth glass island: spacious 2-tier navigation + Deep Search header,
+    /// optional Kind Pill strip, floating Visual Grid or Details list, flat popovers, and footer.
     fn render_main_island(
         &mut self,
         ok_label: &str,
@@ -358,6 +378,9 @@ impl PickerView {
         sheet.into_any_element()
     }
 
+    /// Airy 2-tier Smooth header:
+    /// - Tier 1: Back/Forward/Up + full-width breathable Breadcrumb trail + Preview & Close
+    /// - Tier 2: Generous Smooth Search + Deep toggle pill + Grid/List switch + Sort + New Folder
     fn render_header_bar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let can_back = !self.back_stack.is_empty();
         let can_forward = !self.forward_stack.is_empty();
@@ -374,18 +397,17 @@ impl PickerView {
         let sort_dir = if self.sort.ascending { "↑" } else { "↓" };
         let sort_caption = format!("{} {sort_dir}", self.sort_label());
         let is_details = self.view_mode == PickerViewMode::Details;
+        let is_folder_mode = self.request.mode.is_folder();
         let deep_on = self.deep_search;
 
-        div()
-            .id("picker-toolbar")
+        let nav_row = div()
+            .id("picker-nav-row")
             .h(theme::h_bar())
             .flex_none()
             .flex()
             .items_center()
             .px(theme::s_12())
             .gap(theme::s_6())
-            .border_b_1()
-            .border_color(theme::glass_divider())
             .child(
                 div()
                     .flex_none()
@@ -415,18 +437,236 @@ impl PickerView {
                     ),
             )
             .child(self.render_path_bar(window, cx))
-            // Smooth search + integrated Deep Search toggle pill.
             .child(
                 div()
-                    .id("picker-filter-box")
-                    .w(theme::width_for_text(248.))
-                    .h(theme::h_ctl_sm())
                     .flex_none()
                     .flex()
                     .items_center()
-                    .pl(theme::s_8())
+                    .gap(theme::s_4())
+                    .child(
+                        IconButton::new("picker-preview-toggle", Icon::Preview, "Preview pane")
+                            .size(IconButtonSize::Small)
+                            .quiet()
+                            .selected(self.preview_open)
+                            .selector("picker-preview-toggle")
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_preview(cx))),
+                    )
+                    .child(
+                        IconButton::new("picker-close", Icon::Close, "Close")
+                            .size(IconButtonSize::Small)
+                            .quiet()
+                            .selector("picker-close")
+                            .on_click(cx.listener(|this, _, window, cx| this.cancel(window, cx))),
+                    ),
+            );
+
+        let details_btn = div()
+            .id("picker-view-details")
+            .debug_selector(|| "picker-view-details".to_owned())
+            .h(theme::h_ctl_xs())
+            .px(theme::s_6())
+            .rounded(theme::r_4())
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .bg(if is_details {
+                theme::glass_raised()
+            } else {
+                theme::clear()
+            })
+            .hover(|s| {
+                if is_details {
+                    s
+                } else {
+                    s.bg(theme::glass_hover())
+                }
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    this.set_view_mode(PickerViewMode::Details, cx);
+                }),
+            )
+            .child(
+                svg()
+                    .path(Icon::ViewList.path())
+                    .size(theme::icon_sm())
+                    .text_color(if is_details {
+                        theme::text()
+                    } else {
+                        theme::text_muted()
+                    }),
+            );
+
+        let grid_btn = div()
+            .id("picker-view-grid")
+            .debug_selector(|| "picker-view-grid".to_owned())
+            .h(theme::h_ctl_xs())
+            .px(theme::s_6())
+            .rounded(theme::r_4())
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .bg(if !is_details {
+                theme::glass_raised()
+            } else {
+                theme::clear()
+            })
+            .hover(|s| {
+                if !is_details {
+                    s
+                } else {
+                    s.bg(theme::glass_hover())
+                }
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    this.set_view_mode(PickerViewMode::Grid, cx);
+                }),
+            )
+            .child(
+                svg()
+                    .path(Icon::ViewGrid.path())
+                    .size(theme::icon_sm())
+                    .text_color(if !is_details {
+                        theme::text()
+                    } else {
+                        theme::text_muted()
+                    }),
+            );
+
+        let view_switch = div()
+            .id("picker-view-switch")
+            .flex_none()
+            .flex()
+            .items_center()
+            .p(theme::s_2())
+            .gap(theme::s_2())
+            .rounded(theme::r_8())
+            .bg(theme::glass_track())
+            .when(is_folder_mode, |d| d.child(grid_btn).child(details_btn))
+            .when(!is_folder_mode, |d| {
+                d.child(
+                    div()
+                        .id("picker-view-details")
+                        .debug_selector(|| "picker-view-details".to_owned())
+                        .h(theme::h_ctl_xs())
+                        .px(theme::s_6())
+                        .rounded(theme::r_4())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .bg(if is_details {
+                            theme::glass_raised()
+                        } else {
+                            theme::clear()
+                        })
+                        .hover(|s| {
+                            if is_details {
+                                s
+                            } else {
+                                s.bg(theme::glass_hover())
+                            }
+                        })
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                                this.set_view_mode(PickerViewMode::Details, cx);
+                            }),
+                        )
+                        .child(
+                            svg()
+                                .path(Icon::ViewList.path())
+                                .size(theme::icon_sm())
+                                .text_color(if is_details {
+                                    theme::text()
+                                } else {
+                                    theme::text_muted()
+                                }),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("picker-view-grid")
+                        .debug_selector(|| "picker-view-grid".to_owned())
+                        .h(theme::h_ctl_xs())
+                        .px(theme::s_6())
+                        .rounded(theme::r_4())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .bg(if !is_details {
+                            theme::glass_raised()
+                        } else {
+                            theme::clear()
+                        })
+                        .hover(|s| {
+                            if !is_details {
+                                s
+                            } else {
+                                s.bg(theme::glass_hover())
+                            }
+                        })
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                                this.set_view_mode(PickerViewMode::Grid, cx);
+                            }),
+                        )
+                        .child(
+                            svg()
+                                .path(Icon::ViewGrid.path())
+                                .size(theme::icon_sm())
+                                .text_color(if !is_details {
+                                    theme::text()
+                                } else {
+                                    theme::text_muted()
+                                }),
+                        ),
+                )
+            });
+
+        let new_folder_ctl: AnyElement = if is_folder_mode {
+            Button::new("picker-new-folder", "+ New folder")
+                .variant(ButtonVariant::Soft)
+                .size(ButtonSize::Small)
+                .selector("picker-new-folder")
+                .on_click(cx.listener(|this, _, window, cx| this.start_new_folder(window, cx)))
+                .into_any_element()
+        } else {
+            IconButton::new("picker-new-folder", Icon::FolderPlus, "New folder")
+                .size(IconButtonSize::Small)
+                .quiet()
+                .selector("picker-new-folder")
+                .on_click(cx.listener(|this, _, window, cx| this.start_new_folder(window, cx)))
+                .into_any_element()
+        };
+
+        let command_row = div()
+            .id("picker-command-row")
+            .flex_none()
+            .flex()
+            .items_center()
+            .px(theme::s_12())
+            .pb(theme::s_12())
+            .gap(theme::s_8())
+            // Wide, calm Smooth Search + Deep Search toggle bar.
+            .child(
+                div()
+                    .id("picker-filter-box")
+                    .flex_1()
+                    .min_w_0()
+                    .h(theme::scaled_px(34.))
+                    .flex()
+                    .items_center()
+                    .pl(theme::s_12())
                     .pr(theme::s_4())
-                    .gap(theme::s_6())
+                    .gap(theme::s_8())
                     .rounded(theme::r_8())
                     .border_1()
                     .border_color(if filter_focused || deep_on {
@@ -482,8 +722,8 @@ impl PickerView {
                             .id("picker-deep-toggle")
                             .debug_selector(|| "picker-deep-toggle".to_owned())
                             .flex_none()
-                            .px(theme::s_6())
-                            .py(theme::s_2())
+                            .px(theme::s_8())
+                            .py(theme::s_4())
                             .rounded(theme::r_4())
                             .cursor_pointer()
                             .text_size(theme::fs_11())
@@ -515,89 +755,10 @@ impl PickerView {
                             .child("Deep"),
                     ),
             )
-            // Smooth borderless Details / Grid segmented toggle.
-            .child(
-                div()
-                    .id("picker-view-switch")
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .p(theme::s_2())
-                    .gap(theme::s_2())
-                    .rounded(theme::r_8())
-                    .bg(theme::glass_track())
-                    .child(
-                        div()
-                            .id("picker-view-details")
-                            .debug_selector(|| "picker-view-details".to_owned())
-                            .h(theme::h_ctl_xs())
-                            .px(theme::s_6())
-                            .rounded(theme::r_4())
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .bg(if is_details {
-                                theme::glass_raised()
-                            } else {
-                                theme::clear()
-                            })
-                            .hover(|s| if is_details { s } else { s.bg(theme::glass_hover()) })
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                                    this.set_view_mode(PickerViewMode::Details, cx);
-                                }),
-                            )
-                            .child(
-                                svg()
-                                    .path(Icon::ViewList.path())
-                                    .size(theme::icon_sm())
-                                    .text_color(if is_details {
-                                        theme::text()
-                                    } else {
-                                        theme::text_muted()
-                                    }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("picker-view-grid")
-                            .debug_selector(|| "picker-view-grid".to_owned())
-                            .h(theme::h_ctl_xs())
-                            .px(theme::s_6())
-                            .rounded(theme::r_4())
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .bg(if !is_details {
-                                theme::glass_raised()
-                            } else {
-                                theme::clear()
-                            })
-                            .hover(|s| if !is_details { s } else { s.bg(theme::glass_hover()) })
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                                    this.set_view_mode(PickerViewMode::Grid, cx);
-                                }),
-                            )
-                            .child(
-                                svg()
-                                    .path(Icon::ViewGrid.path())
-                                    .size(theme::icon_sm())
-                                    .text_color(if !is_details {
-                                        theme::text()
-                                    } else {
-                                        theme::text_muted()
-                                    }),
-                            ),
-                    ),
-            )
+            .child(view_switch)
             .child(
                 Button::new("picker-sort-toggle", sort_caption)
-                    .variant(ButtonVariant::Quiet)
+                    .variant(ButtonVariant::Soft)
                     .size(ButtonSize::Small)
                     .selector("picker-sort-toggle")
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -606,33 +767,20 @@ impl PickerView {
                         cx.notify();
                     })),
             )
-            .child(
-                IconButton::new("picker-new-folder", Icon::FolderPlus, "New folder")
-                    .size(IconButtonSize::Small)
-                    .quiet()
-                    .selector("picker-new-folder")
-                    .on_click(cx.listener(|this, _, window, cx| this.start_new_folder(window, cx))),
-            )
-            .child(
-                IconButton::new("picker-preview-toggle", Icon::Preview, "Preview pane")
-                    .size(IconButtonSize::Small)
-                    .quiet()
-                    .selected(self.preview_open)
-                    .selector("picker-preview-toggle")
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_preview(cx))),
-            )
-            .child(
-                IconButton::new("picker-close", Icon::Close, "Close")
-                    .size(IconButtonSize::Small)
-                    .quiet()
-                    .selector("picker-close")
-                    .on_click(cx.listener(|this, _, window, cx| this.cancel(window, cx))),
-            )
+            .child(new_folder_ctl);
+
+        div()
+            .id("picker-toolbar")
+            .flex_none()
+            .flex()
+            .flex_col()
+            .child(nav_row)
+            .child(command_row)
             .into_any_element()
     }
 
     /// Calm Smooth search strip shown while filtering or running Deep Search: lets the user switch
-    /// between This Folder / Deep Subfolders, click one-tap kind filters, and see live scan counts.
+    /// between This Folder / Deep Subfolders, tap kind filters, and see live scan counts.
     fn render_search_strip(&self, cx: &mut Context<Self>) -> AnyElement {
         let deep_on = self.deep_search;
         let scanning = self.is_deep_scanning(cx);
@@ -641,13 +789,13 @@ impl PickerView {
                 let shown = self.deep_hits.len();
                 if res.searching {
                     format!(
-                        "Deep searching… {} found ({} scanned)",
+                        "Scanning… {} found ({} checked)",
                         format_count(shown),
                         format_count(res.scanned as usize),
                     )
                 } else {
                     format!(
-                        "{} match{} across subfolders",
+                        "{} match{} in subfolders",
                         format_count(shown),
                         if shown == 1 { "" } else { "es" },
                     )
@@ -656,11 +804,11 @@ impl PickerView {
                 "Starting deep search…".to_owned()
             }
         } else if deep_on {
-            "Type to search all subfolders (supports ext:, type:, >size, content:)".to_owned()
+            "Search subfolders (ext:, type:, >size, content:)".to_owned()
         } else {
             let count = self.visible.len();
             format!(
-                "{} match{} in folder",
+                "{} match{}",
                 format_count(count),
                 if count == 1 { "" } else { "es" },
             )
@@ -725,10 +873,11 @@ impl PickerView {
         div()
             .id("picker-search-strip")
             .flex_none()
-            .px(theme::s_12())
+            .mx(theme::s_12())
+            .mb(theme::s_8())
+            .px(theme::s_8())
             .py(theme::s_6())
-            .border_b_1()
-            .border_color(theme::glass_divider())
+            .rounded(theme::r_8())
             .bg(theme::glass_well())
             .flex()
             .items_center()
@@ -842,7 +991,7 @@ impl PickerView {
                 .h(theme::h_ctl_sm())
                 .flex()
                 .items_center()
-                .px(theme::s_8())
+                .px(theme::s_12())
                 .rounded(theme::r_8())
                 .border_1()
                 .border_color(if focused {
@@ -874,8 +1023,10 @@ impl PickerView {
             .h(theme::h_ctl_sm())
             .flex()
             .items_center()
-            .px(theme::s_4())
+            .px(theme::s_6())
             .gap(theme::s_2())
+            .rounded(theme::r_8())
+            .hover(|s| s.bg(theme::glass_hover()))
             .overflow_hidden();
 
         for (ix, (label, path)) in crumbs.into_iter().enumerate() {
@@ -908,7 +1059,7 @@ impl PickerView {
                     } else {
                         theme::text_muted()
                     })
-                    .hover(|s| s.bg(theme::glass_hover()).text_color(theme::text()))
+                    .hover(|s| s.bg(theme::glass_track()).text_color(theme::text()))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _: &MouseDownEvent, window, cx| {
@@ -1065,7 +1216,7 @@ impl PickerView {
                 .debug_selector(|| "picker-new-folder-bar".to_owned())
                 .flex_none()
                 .mx(theme::s_12())
-                .mt(theme::s_8())
+                .mb(theme::s_8())
                 .px(theme::s_12())
                 .py(theme::s_8())
                 .rounded(theme::r_8())
@@ -1144,7 +1295,7 @@ impl PickerView {
                 .debug_selector(|| "picker-overwrite-bar".to_owned())
                 .flex_none()
                 .mx(theme::s_12())
-                .mt(theme::s_8())
+                .mb(theme::s_8())
                 .px(theme::s_12())
                 .py(theme::s_8())
                 .rounded(theme::r_8())
@@ -1221,7 +1372,7 @@ impl PickerView {
             } else if has_query || self.kind_filter != PickerKindFilter::All {
                 "No items match in this folder."
             } else if self.request.mode.is_folder() {
-                "No subfolders here."
+                "No subfolders here — click Select Folder to pick this folder."
             } else {
                 "This folder is empty."
             };
@@ -1272,16 +1423,15 @@ impl PickerView {
             .wrapping_add(usize::from(mode == PickerViewMode::Grid) * 2)
             .wrapping_add(usize::from(deep_active));
 
-        // Dedicated `"ArkePickerList"` focus container: all list-only shortcuts (Backspace, Left,
-        // Right, Home, End, Enter, Ctrl+A, Ctrl+C, and type-to-filter) live here so they NEVER
-        // collide with focused TextInputs in the header, new-folder bar, or Save footer.
+        // Dedicated `"ArkePickerList"` focus container: all list-only shortcuts live here so they
+        // never collide with focused TextInputs.
         div()
             .id("picker-list-region")
             .key_context(LIST_CONTEXT)
             .track_focus(&self.list_focus)
             .flex_1()
             .min_h_0()
-            .py(theme::s_6())
+            .py(theme::s_4())
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 this.handle_type_to_filter(event, window, cx);
             }))
@@ -1292,7 +1442,7 @@ impl PickerView {
             }))
             .on_action(cx.listener(|this, _: &PickerExtendUp, _, cx| {
                 let step = if this.view_mode == PickerViewMode::Grid {
-                    -(GRID_COLS as isize)
+                    -(this.grid_cols() as isize)
                 } else {
                     -1
                 };
@@ -1300,7 +1450,7 @@ impl PickerView {
             }))
             .on_action(cx.listener(|this, _: &PickerExtendDown, _, cx| {
                 let step = if this.view_mode == PickerViewMode::Grid {
-                    GRID_COLS as isize
+                    this.grid_cols() as isize
                 } else {
                     1
                 };
@@ -1450,9 +1600,9 @@ impl PickerView {
 
             let subtitle = snippet.or(rel_dir);
             let row_height = if deep_active && subtitle.is_some() {
-                theme::scaled_px(44.)
+                theme::scaled_px(46.)
             } else {
-                theme::h_row()
+                theme::scaled_px(38.)
             };
 
             let mut name_col = div().flex_1().min_w_0().flex().flex_col().child(
@@ -1581,25 +1731,30 @@ impl PickerView {
         rows
     }
 
-    /// Visual 4-column floating thumbnail gallery rows with live image/video thumbnails and
-    /// default-app logos (VLC, etc.) when no thumbnail exists.
+    /// Calm, borderless floating Visual Folder & Media Grid (default for choosing folders):
+    /// - Zero boxy clutter behind unselected items — pure Smooth floating glass breathing room
+    /// - Big 58px sculpted folders, 96×72px framed gallery thumbnails, and crisp 48px default-app logos
+    /// - Clean 2-line centered wrapping labels + quiet muted metadata
     fn render_grid_rows(
         &mut self,
         range: Range<usize>,
         scale: f32,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let thumb_side = theme::scaled_px(76.);
-        let icon_side = theme::scaled_px(48.);
-        let thumb_px = icon_source_px(f32::from(thumb_side), scale).max(96);
-        let badge_px = icon_source_px(f32::from(icon_side), scale);
+        let cols = self.grid_cols();
+        let thumb_w = theme::scaled_px(96.);
+        let thumb_h = theme::scaled_px(70.);
+        let folder_side = theme::scaled_px(58.);
+        let app_side = theme::scaled_px(46.);
+        let thumb_px = icon_source_px(f32::from(thumb_w), scale).max(112);
+        let badge_px = icon_source_px(f32::from(app_side), scale);
         let total = self.item_count(cx);
 
         let mut wanted: Vec<MediaKey> = Vec::new();
         let mut keys: Vec<(usize, Option<MediaKey>, Option<MediaKey>)> = Vec::new();
         for grid_row in range.clone() {
-            let start = grid_row * GRID_COLS;
-            let end = (start + GRID_COLS).min(total);
+            let start = grid_row * cols;
+            let end = (start + cols).min(total);
             for vis_ix in start..end {
                 let (thumb_key, badge_key) =
                     self.item_at(vis_ix, cx).map_or((None, None), |item| {
@@ -1630,17 +1785,17 @@ impl PickerView {
         let mut rows = Vec::with_capacity(range.len());
 
         for grid_row in range {
-            let start = grid_row * GRID_COLS;
+            let start = grid_row * cols;
             let mut row_el = div()
                 .id(("picker-grid-row", grid_row))
-                .h(theme::scaled_px(138.))
+                .h(theme::scaled_px(142.))
                 .px(theme::s_12())
                 .pb(theme::s_8())
                 .flex()
                 .flex_row()
                 .gap(theme::s_8());
 
-            for slot in 0..GRID_COLS {
+            for slot in 0..cols {
                 let vis_ix = start + slot;
                 let Some((entry, full_path, rel_dir)) = self
                     .item_at(vis_ix, cx)
@@ -1661,32 +1816,74 @@ impl PickerView {
                 let thumb = thumb_key.as_ref().and_then(|k| media.get(k));
                 let app_logo = badge_key.as_ref().and_then(|k| media.get(k));
 
-                let art: AnyElement = if let Some(pic) = thumb {
-                    img(pic)
-                        .size(thumb_side)
+                // Tailored stage: folders float clean and iconic; media thumbnails sit in a
+                // crisp gallery frame; files with default-app logos sit cleanly in a soft well.
+                let art_stage: AnyElement = if let Some(pic) = thumb {
+                    div()
+                        .w(thumb_w)
+                        .h(thumb_h)
                         .rounded(theme::r_8())
-                        .object_fit(gpui::ObjectFit::Contain)
+                        .bg(theme::glass_well())
+                        .overflow_hidden()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            img(pic)
+                                .size_full()
+                                .rounded(theme::r_8())
+                                .object_fit(gpui::ObjectFit::Contain),
+                        )
                         .into_any_element()
                 } else if entry.is_dir_like() {
-                    folder_icon(&self.media, full_path, icon_side).into_any_element()
+                    div()
+                        .h(thumb_h)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(folder_icon(&self.media, full_path, folder_side))
+                        .into_any_element()
                 } else if let Some(logo) = app_logo {
-                    img(logo)
-                        .size(icon_side)
+                    div()
+                        .w(theme::scaled_px(72.))
+                        .h(thumb_h)
                         .rounded(theme::r_8())
-                        .object_fit(gpui::ObjectFit::Contain)
+                        .bg(theme::glass_well())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            img(logo)
+                                .size(app_side)
+                                .rounded(theme::r_8())
+                                .object_fit(gpui::ObjectFit::Contain),
+                        )
                         .into_any_element()
                 } else {
                     let look = Look::of(file_kind(&entry), entry.extension());
-                    file_icons::icon(look, icon_side)
+                    div()
+                        .w(theme::scaled_px(72.))
+                        .h(thumb_h)
+                        .rounded(theme::r_8())
+                        .bg(theme::glass_well())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(file_icons::icon(look, app_side))
+                        .into_any_element()
                 };
 
+                // Zero repetitive box clutter at rest: float cleanly on the Smooth glass island!
                 let tile_bg = if is_selected {
                     theme::signal_tint()
                 } else if is_cursor {
-                    theme::glass_track()
+                    theme::glass_hover()
                 } else {
-                    theme::glass_well()
+                    theme::clear()
                 };
+
+                let subtitle = rel_dir
+                    .or_else(|| (!entry.is_dir_like()).then(|| format_size_column(entry.size)));
 
                 row_el = row_el.child(
                     div()
@@ -1696,8 +1893,9 @@ impl PickerView {
                         .flex_1()
                         .min_w_0()
                         .h_full()
-                        .p(theme::s_8())
-                        .rounded(theme::r_row())
+                        .px(theme::s_8())
+                        .py(theme::s_8())
+                        .rounded(theme::r_8())
                         .border_1()
                         .border_color(if is_selected {
                             theme::signal()
@@ -1705,13 +1903,13 @@ impl PickerView {
                             theme::clear()
                         })
                         .bg(tile_bg)
-                        .hover(|s| if is_selected { s } else { s.bg(theme::glass_track()) })
+                        .hover(|s| if is_selected { s } else { s.bg(theme::glass_hover()) })
                         .cursor_pointer()
                         .flex()
                         .flex_col()
                         .items_center()
-                        .justify_center()
-                        .gap(theme::s_4())
+                        .justify_start()
+                        .gap(theme::s_6())
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -1730,29 +1928,25 @@ impl PickerView {
                                 cx.stop_propagation();
                             }),
                         )
-                        .child(
-                            div()
-                                .h(thumb_side)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(art),
-                        )
+                        .child(art_stage)
                         .child(
                             div()
                                 .w_full()
+                                .max_h(theme::scaled_px(32.))
+                                .overflow_hidden()
+                                .line_clamp(2)
                                 .text_center()
                                 .text_size(theme::fs_12())
-                                .font_weight(if is_selected {
+                                .line_height(relative(1.25))
+                                .font_weight(if is_selected || entry.is_dir_like() {
                                     theme::FW_STRONG
                                 } else {
                                     FontWeight::NORMAL
                                 })
                                 .text_color(theme::text())
-                                .truncate()
                                 .child(SharedString::from(entry.name.to_string())),
                         )
-                        .when_some(rel_dir, |d, sub| {
+                        .when_some(subtitle, |d, sub| {
                             d.child(
                                 div()
                                     .w_full()
@@ -1794,8 +1988,8 @@ impl PickerView {
             return None;
         }
         let scale = window.scale_factor();
-        let stage_side = theme::scaled_px(160.);
-        let icon_side = theme::scaled_px(72.);
+        let stage_side = theme::scaled_px(164.);
+        let icon_side = theme::scaled_px(76.);
         let thumb_px = icon_source_px(f32::from(stage_side), scale).max(192);
         let badge_px = icon_source_px(f32::from(icon_side), scale);
 
@@ -1870,7 +2064,7 @@ impl PickerView {
                 .child(
                     div()
                         .w_full()
-                        .h(theme::scaled_px(180.))
+                        .h(theme::scaled_px(184.))
                         .rounded(theme::r_8())
                         .bg(theme::glass_well())
                         .flex()
@@ -1939,7 +2133,7 @@ impl PickerView {
             div()
                 .id("picker-preview-island")
                 .debug_selector(|| "picker-preview-island".to_owned())
-                .w(theme::width_for_text(244.))
+                .w(theme::width_for_text(252.))
                 .flex_none()
                 .h_full()
                 .rounded(theme::r_paper())
@@ -1977,7 +2171,7 @@ impl PickerView {
             .into_any_element()
     }
 
-    /// Flat, shadowless Smooth floating Sort popover anchored under the header bar.
+    /// Flat, shadowless Smooth floating Sort popover anchored under the command bar.
     fn render_sort_popover(&self, cx: &mut Context<Self>) -> AnyElement {
         let columns: &[(SortColumn, &str)] = if self.request.mode.is_folder() {
             &[
@@ -2000,7 +2194,7 @@ impl PickerView {
             .id("picker-sort-menu")
             .debug_selector(|| "picker-sort-menu".to_owned())
             .absolute()
-            .top(theme::h_bar())
+            .top(theme::h_bar() + theme::scaled_px(40.))
             .right(theme::s_12())
             .w(theme::width_for_text(204.))
             .p(theme::s_6())
@@ -2086,7 +2280,7 @@ impl PickerView {
             .id("picker-filter-menu")
             .debug_selector(|| "picker-filter-menu".to_owned())
             .absolute()
-            .bottom(theme::h_bar())
+            .bottom(theme::h_bar() + theme::s_16())
             .right(theme::s_12())
             .p(theme::s_6())
             .rounded(theme::r_12())
@@ -2172,7 +2366,7 @@ impl PickerView {
             .flex_none()
             .flex()
             .flex_col()
-            .px(theme::s_12())
+            .px(theme::s_16())
             .py(theme::s_12())
             .gap(theme::s_6())
             .border_t_1()
@@ -2209,14 +2403,6 @@ impl PickerView {
                         .child(label),
                 )
         };
-        let hints_strip = div()
-            .flex()
-            .items_center()
-            .gap(theme::s_12())
-            .overflow_hidden()
-            .child(hint("Enter", "Open"))
-            .child(hint("Alt+P", "Preview"))
-            .child(hint("Esc", "Close"));
 
         let left_slot: AnyElement = if self.request.mode.is_save() {
             let label = self
@@ -2270,6 +2456,53 @@ impl PickerView {
                         .child(div().flex_1().min_w_0().child(self.name_input.clone())),
                 )
                 .into_any_element()
+        } else if self.request.mode.is_folder() {
+            // Reassuring Smooth pill showing the exact folder that Select Folder will confirm.
+            let target_name = self.selected_folder_target_label(cx);
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(theme::s_8())
+                .child(
+                    div()
+                        .min_w_0()
+                        .max_w(theme::width_for_text(320.))
+                        .h(theme::h_ctl_sm())
+                        .px(theme::s_12())
+                        .rounded(theme::r_8())
+                        .bg(theme::glass_well())
+                        .flex()
+                        .items_center()
+                        .gap(theme::s_6())
+                        .child(
+                            svg()
+                                .path(Icon::Folder.path())
+                                .size(theme::icon_sm())
+                                .flex_none()
+                                .text_color(theme::signal()),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .text_size(theme::fs_12())
+                                .font_weight(theme::FW_STRONG)
+                                .text_color(theme::text())
+                                .truncate()
+                                .child(SharedString::from(target_name)),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(theme::fs_11())
+                        .text_color(theme::text_subtle())
+                        .truncate()
+                        .child(SharedString::from(self.selection_summary(cx))),
+                )
+                .into_any_element()
         } else {
             div()
                 .flex_1()
@@ -2277,7 +2510,16 @@ impl PickerView {
                 .flex()
                 .items_center()
                 .gap(theme::s_12())
-                .child(hints_strip)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme::s_12())
+                        .overflow_hidden()
+                        .child(hint("Enter", "Open"))
+                        .child(hint("Alt+P", "Preview"))
+                        .child(hint("Esc", "Close")),
+                )
                 .child(
                     div()
                         .flex_1()
@@ -2363,13 +2605,16 @@ impl PickerView {
 
     fn selection_summary(&self, cx: &gpui::App) -> String {
         let total = self.item_count(cx);
-        let total_label = if total == 1 {
-            "1 item".to_owned()
+        let unit = if self.request.mode.is_folder() {
+            if total == 1 { "folder" } else { "folders" }
+        } else if total == 1 {
+            "item"
         } else {
-            format!("{} items", format_count(total))
+            "items"
         };
+        let total_label = format!("{} {unit}", format_count(total));
         let count = self.selected.len();
-        if count == 0 {
+        if count == 0 || self.request.mode.is_folder() {
             return total_label;
         }
         if count == 1
